@@ -418,7 +418,7 @@ function Registration({ navigate }: { navigate: (screen: Screen) => void }) {
     setLoading(true);
     try {
       // Отправляем запрос на твой бэкенд FastAPI
-      await apiRequest("/api/auth/register", {
+      await apiRequest("/auth/register", {
         method: "POST",
         body: {
           name: values.name.trim(),
@@ -427,12 +427,12 @@ function Registration({ navigate }: { navigate: (screen: Screen) => void }) {
           password: values.password
         }
       });
-      const auth = await apiRequest<{ access_token: string }>("/api/auth/login", {
+      const auth = await apiRequest<{ access_token: string }>("/auth/login", {
         method: "POST",
         body: { username: contact, password: values.password },
       });
       localStorage.setItem("token", auth.access_token);
-      const profile = await apiRequest<{ id: number; name?: string | null }>("/api/auth/me");
+      const profile = await apiRequest<{ id: number; name?: string | null }>("/auth/me");
 
       setLoading(false);
       setSuccess(true);
@@ -544,7 +544,7 @@ function Login({ navigate }: { navigate: (screen: Screen) => void }) {
 
     try {
       // Отправляем обычный JSON, который ожидает клиент.ts
-      const data = await apiRequest<{ access_token: string }>("/api/auth/login", {
+      const data = await apiRequest<{ access_token: string }>("/auth/login", {
         method: "POST",
         body: {
           username: contact.trim(),
@@ -554,7 +554,7 @@ function Login({ navigate }: { navigate: (screen: Screen) => void }) {
 
       // Сохраняем JWT-токен и загружаем профиль пользователя.
       localStorage.setItem("token", data.access_token);
-      const profile = await apiRequest<{ id: number; name?: string | null }>("/api/auth/me");
+      const profile = await apiRequest<{ id: number; name?: string | null }>("/auth/me");
       setUser({ id: profile.id, name: profile.name || "Пользователь" });
 
       setLoading(false);
@@ -2633,7 +2633,7 @@ export default function App() {
     }
 
     let cancelled = false;
-    apiRequest<{ id: number; name?: string | null }>("/api/auth/me")
+    apiRequest<{ id: number; name?: string | null }>("/auth/me")
       .then((profile) => {
         if (cancelled) return;
         setUser({ id: profile.id, name: profile.name || "Пользователь" });
