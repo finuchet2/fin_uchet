@@ -42,6 +42,7 @@ jobs:
           cd frontend
           npm ci
           npm run build
+          chmod -R o+rX dist
           cd ..
 
           echo "Creating database backup..."
