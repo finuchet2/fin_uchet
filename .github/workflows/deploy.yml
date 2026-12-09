@@ -1,0 +1,73 @@
+name: Deploy Bifintra
+
+on:
+  push:
+    branches:
+      - integration
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bifintra-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: self-hosted
+
+    steps:
+      - name: Deploy application
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          umask 077
+          cd /home/ilya/fin_uchet
+
+          echo "Checking working tree..."
+          if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
+            echo "Working tree is not clean. Deployment stopped."
+            exit 1
+          fi
+
+          echo "Fetching latest code..."
+          git fetch origin integration
+          git reset --hard origin/integration
+
+          echo "Installing backend dependencies..."
+          .venv/bin/pip install -r requirements.txt
+
+          echo "Building frontend..."
+          cd frontend
+          npm ci
+          npm run build
+          cd ..
+
+          echo "Creating database backup..."
+          mkdir -p /home/ilya/backups
+          chmod 700 /home/ilya/backups
+          pg_dump -h 127.0.0.1 -U bifintra finzentra \
+            > "/home/ilya/backups/finzentra-$(date +%Y%m%d-%H%M%S).sql"
+
+          echo "Running database migrations..."
+          .venv/bin/alembic -c database/alembic.ini upgrade head
+
+          echo "Restarting backend..."
+          sudo systemctl restart bifintra
+
+          echo "Checking backend..."
+          for attempt in {1..15}; do
+            if curl -fsS http://127.0.0.1:8000/health >/dev/null; then
+              echo "Backend is healthy."
+              break
+            fi
+            if [[ "$attempt" -eq 15 ]]; then
+              echo "Backend health check failed."
+              systemctl status bifintra --no-pager
+              exit 1
+            fi
+            sleep 2
+          done
+
+          echo "Deployment completed."
