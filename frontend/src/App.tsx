@@ -365,6 +365,56 @@ function Registration({ navigate }: { navigate: (screen: Screen) => void }) {
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
   const { setUser } = useAppUser();
+  const yandexButtonRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+  let cancelled = false;
+
+  const initYandex = async () => {
+    try {
+      const yandex = (window as any).YaAuthSuggest;
+      if (!yandex) return;
+
+      const { handler } = await yandex.init(
+        {
+          client_id: "fdd1145c66ae454cb6fe35e6c3d6b9cd",
+          response_type: "token",
+          redirect_uri: "https://bifintra.ru/yandex-token.html",
+        },
+        "https://bifintra.ru",
+        {
+          view: "button",
+          parentId: "yandex-register-button",
+          buttonView: "main",
+          buttonTheme: "light",
+          buttonSize: "m",
+        }
+      );
+
+      const data = await handler();
+      if (cancelled || !data?.access_token) return;
+
+      setLoading(true);
+      const auth = await apiRequest<{ access_token: string }>("/auth/yandex", {
+        method: "POST",
+        body: { access_token: data.access_token },
+      });
+
+      localStorage.setItem("token", auth.access_token);
+      const profile = await apiRequest<{ id: number; name?: string | null }>("/auth/me");
+      setUser({ id: profile.id, name: profile.name || "Пользователь" });
+      navigate("app");
+    } catch {
+      if (!cancelled) setErrors({ contact: "Не удалось зарегистрироваться через Яндекс." });
+    } finally {
+      if (!cancelled) setLoading(false);
+    }
+  };
+
+  initYandex();
+  return () => {
+    cancelled = true;
+  };
+}, []);
 
   const update = (field: RegistrationField, raw: string) => {
     const value = field === "contact" && method === "phone" ? formatPhone(raw) : raw;
@@ -483,6 +533,10 @@ function Registration({ navigate }: { navigate: (screen: Screen) => void }) {
             {loading ? "Создание аккаунта..." : "Зарегистрироваться"}
           </PrimaryButton>
         </form>
+	<div className="yandex-login">
+          <div id="yandex-register-button" ref={yandexButtonRef}></div>
+        </div>
+
         <div className={`transition-note ${success ? "transition-note--active" : ""}`}>
           <span />
           <p>{success ? "Аккаунт создан. Переходим в Bifintra…" : "После регистрации вы автоматически перейдёте на главный экран"}</p>
