@@ -383,7 +383,7 @@ function Registration({ navigate }: { navigate: (screen: Screen) => void }) {
         "https://bifintra.ru",
         {
           view: "button",
-          parentId: "yandex-login-button",
+          parentId: "yandex-register-button",
           buttonView: "main",
           buttonTheme: "light",
           buttonSize: "m",
@@ -801,6 +801,7 @@ type CabinetSection = "dashboard" | "operations" | "projects" | "settings" | "st
 type CabinetIconName =
   | CabinetSection
   | "plus"
+  | "bell"
   | "calendar"
   | "chevron"
   | "trend"
@@ -815,7 +816,6 @@ type CabinetIconName =
   | "edit"
   | "archive"
   | "restore"
-  | "logout"
   | "x"
   | "check";
 
@@ -848,6 +848,12 @@ function CabinetIcon({ name }: { name: CabinetIconName }) {
     ),
     statement: <path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" />,
     plus: <path d="M12 5v14M5 12h14" />,
+    bell: (
+      <>
+        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" />
+        <path d="M10 21h4" />
+      </>
+    ),
     calendar: (
       <>
         <rect x="3" y="5" width="18" height="16" rx="3" />
@@ -905,13 +911,6 @@ function CabinetIcon({ name }: { name: CabinetIconName }) {
     restore: (
       <>
         <path d="M4 10a8 8 0 1 1 2.3 6.3M4 10V4m0 6h6" />
-      </>
-    ),
-    logout: (
-      <>
-        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-        <path d="M16 17l5-5-5-5" />
-        <path d="M21 12H9" />
       </>
     ),
     x: <path d="M6 6l12 12M18 6 6 18" />,
@@ -1627,7 +1626,7 @@ function OperationDrawer({ operation, projects, categories, apiCategories, onClo
     .filter((item) => item.is_active && item.type === (type === "income" ? "INCOME" : type === "tax" ? "TAX" : "EXPENSE")
       && (item.project_id === selectedProjectId || item.project_id == null))
     .map((item) => item.name);
-  const availableCategoryNames = Array.from(new Set(scopedCategoryNames));
+  const availableCategoryNames = scopedCategoryNames;
   const typeCategories = operation?.type === type && !availableCategoryNames.includes(operation.category)
     ? [operation.category, ...availableCategoryNames]
     : availableCategoryNames;
@@ -2157,28 +2156,16 @@ const initialLiveCategories: Record<CategoryTab, LiveCategory[]> = {
   ],
 };
 
-function SettingsContent({
-  categories,
-  operations,
-  onAddCategory,
-  onRenameCategory,
-  onToggleCategory,
-  onDeleteCategory,
-  onLogout,
-}: {
+function SettingsContent({ categories, operations, onAddCategory, onToggleCategory, onDeleteCategory }: {
   categories: Record<CategoryTab, LiveCategory[]>;
   operations: Operation[];
   onAddCategory: (name: string, type: ApiTransactionType) => Promise<void>;
-  onRenameCategory: (id: number, name: string) => Promise<void>;
   onToggleCategory: (id: number, active: boolean) => Promise<void>;
   onDeleteCategory: (id: number) => Promise<void>;
-  onLogout: () => void;
 }) {
   const [tab, setTab] = useState<CategoryTab>("expenses");
   const [draft, setDraft] = useState("");
   const [message, setMessage] = useState("");
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editingValue, setEditingValue] = useState("");
   const [pendingRemoval, setPendingRemoval] = useState<{ category: LiveCategory; count: number } | null>(null);
   const [savingCategory, setSavingCategory] = useState(false);
   const list = categories[tab];
@@ -2205,30 +2192,6 @@ function SettingsContent({
       showMessage("Категория «" + clean + "» добавлена");
     } catch (cause) {
       showMessage(cause instanceof Error ? cause.message : "Не удалось сохранить категорию");
-    } finally {
-      setSavingCategory(false);
-    }
-  };
-  const saveRename = async (category: LiveCategory) => {
-    const clean = editingValue.trim();
-    if (clean.length < 2) {
-      showMessage("Введите название от 2 символов");
-      return;
-    }
-    if (list.some((item) => item.id !== category.id && item.name.toLowerCase() === clean.toLowerCase())) {
-      showMessage("Такая категория уже есть");
-      return;
-    }
-    setSavingCategory(true);
-    try {
-      if (category.name !== clean) {
-        await onRenameCategory(Number(category.id), clean);
-      }
-      setEditingId(null);
-      setEditingValue("");
-      showMessage("Категория переименована в «" + clean + "»");
-    } catch (cause) {
-      showMessage(cause instanceof Error ? cause.message : "Не удалось переименовать категорию");
     } finally {
       setSavingCategory(false);
     }
@@ -2277,9 +2240,9 @@ function SettingsContent({
         </div>
       </div>
       <div className="directory-tabs" role="tablist" aria-label="Категории">
-        <button type="button" role="tab" aria-selected={tab === "expenses"} className={tab === "expenses" ? "is-active" : ""} onClick={() => { setTab("expenses"); setEditingId(null); }}>Расходы<i>{categories.expenses.length}</i></button>
-        <button type="button" role="tab" aria-selected={tab === "income"} className={tab === "income" ? "is-active" : ""} onClick={() => { setTab("income"); setEditingId(null); }}>Доходы<i>{categories.income.length}</i></button>
-        <button type="button" role="tab" aria-selected={tab === "taxes"} className={tab === "taxes" ? "is-active" : ""} onClick={() => { setTab("taxes"); setEditingId(null); }}>Налоги<i>{categories.taxes.length}</i></button>
+        <button type="button" role="tab" aria-selected={tab === "expenses"} className={tab === "expenses" ? "is-active" : ""} onClick={() => setTab("expenses")}>Расходы<i>{categories.expenses.length}</i></button>
+        <button type="button" role="tab" aria-selected={tab === "income"} className={tab === "income" ? "is-active" : ""} onClick={() => setTab("income")}>Доходы<i>{categories.income.length}</i></button>
+        <button type="button" role="tab" aria-selected={tab === "taxes"} className={tab === "taxes" ? "is-active" : ""} onClick={() => setTab("taxes")}>Налоги<i>{categories.taxes.length}</i></button>
       </div>
       <div className="directory-add">
         <input value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Название новой категории" aria-label="Название новой категории" maxLength={48} onKeyDown={(e) => { if (e.key === "Enter") addCategory(); }} />
@@ -2297,65 +2260,30 @@ function SettingsContent({
       <div className="category-list">
         {list.map((category) => (
           <div key={category.id} className={category.active ? "category-row" : "category-row category-row--hidden"}>
-            {editingId === category.id ? (
-              <div className="category-edit-inline">
-                <input
-                  value={editingValue}
-                  onChange={(event) => setEditingValue(event.target.value)}
-                  maxLength={48}
-                  aria-label="Новое название категории"
-                  autoFocus
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") void saveRename(category);
-                    if (event.key === "Escape") setEditingId(null);
-                  }}
-                />
-                <button type="button" className="directory-btn directory-btn--primary" disabled={savingCategory} onClick={() => void saveRename(category)}>Сохранить</button>
-                <button type="button" className="directory-btn directory-btn--ghost" disabled={savingCategory} onClick={() => setEditingId(null)}>Отмена</button>
-              </div>
+            <span className="category-row__text">
+              <strong>{category.name}</strong>
+              <small>{category.system ? "Системная категория" : "Пользовательская категория"}</small>
+            </span>
+            {category.system && (
+              <span className="system-badge">
+                <CabinetIcon name="lock" />
+                Системная
+              </span>
+            )}
+            <label className="switch">
+              <input type="checkbox" checked={category.active} disabled={savingCategory} onChange={(event) => void toggleCategory(category.id, event.target.checked)} aria-label={`${category.name}: ${category.active ? "Активна" : "Скрыта"}`} />
+              <span className="switch__track"><span className="switch__thumb" /></span>
+              <em>{category.active ? "Активна" : "Скрыта"}</em>
+            </label>
+            {category.system ? (
+              <span className="category-lock" aria-label="Системную категорию нельзя удалить">
+                <CabinetIcon name="lock" />
+              </span>
             ) : (
-              <>
-                <span className="category-row__text">
-                  <strong>{category.name}</strong>
-                  <small>{category.system ? "Системная категория" : "Пользовательская категория"}</small>
-                </span>
-                {category.system && (
-                  <span className="system-badge">
-                    <CabinetIcon name="lock" />
-                    Системная
-                  </span>
-                )}
-                <label className="switch">
-                  <input type="checkbox" checked={category.active} disabled={savingCategory} onChange={(event) => void toggleCategory(category.id, event.target.checked)} aria-label={`${category.name}: ${category.active ? "Активна" : "Скрыта"}`} />
-                  <span className="switch__track"><span className="switch__thumb" /></span>
-                  <em>{category.active ? "Активна" : "Скрыта"}</em>
-                </label>
-                {category.system ? (
-                  <span className="category-lock" aria-label="Системную категорию нельзя удалить">
-                    <CabinetIcon name="lock" />
-                  </span>
-                ) : (
-                  <div className="category-row__actions">
-                    <button
-                      type="button"
-                      className="directory-btn directory-btn--ghost project-cat-action"
-                      aria-label={"Переименовать " + category.name}
-                      disabled={savingCategory}
-                      onClick={() => {
-                        setEditingId(category.id);
-                        setEditingValue(category.name);
-                      }}
-                    >
-                      <CabinetIcon name="edit" />
-                      <span>Изменить</span>
-                    </button>
-                    <button type="button" className="category-delete" aria-label={"Удалить " + category.name} disabled={savingCategory} onClick={() => removeCategory(category.id)}>
-                      <CabinetIcon name="trash" />
-                      <span>Удалить</span>
-                    </button>
-                  </div>
-                )}
-              </>
+              <button type="button" className="category-delete" aria-label={"Удалить " + category.name} onClick={() => removeCategory(category.id)}>
+                <CabinetIcon name="trash" />
+                <span>Удалить</span>
+              </button>
             )}
           </div>
         ))}
@@ -2364,16 +2292,6 @@ function SettingsContent({
         <CabinetIcon name="info" />
         <p>Системные категории можно скрывать тумблером, но нельзя удалять</p>
       </div>
-      <section className="settings-account-card" aria-label="Управление аккаунтом">
-        <div className="settings-account-card__copy">
-          <h3>Сессия аккаунта</h3>
-          <p>Завершите текущий сеанс работы в Bifintra на этом устройстве</p>
-        </div>
-        <button type="button" className="settings-logout-btn" onClick={onLogout}>
-          <CabinetIcon name="logout" />
-          <span>Выйти из аккаунта</span>
-        </button>
-      </section>
       {pendingRemoval && (
         <div className="directory-modal" role="dialog" aria-modal="true" aria-labelledby="category-delete-title" onClick={() => setPendingRemoval(null)}>
           <div className="directory-modal__card" onClick={(event) => event.stopPropagation()}>
@@ -2470,10 +2388,6 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
     await financeApi.createCategory({ name, type, is_active: true });
     await loadFinanceData();
   };
-  const renameGlobalCategory = async (id: number, name: string) => {
-    await financeApi.updateCategory(id, { name });
-    await loadFinanceData();
-  };
   const toggleGlobalCategory = async (id: number, active: boolean) => {
     await financeApi.updateCategory(id, { is_active: active });
     await loadFinanceData();
@@ -2481,17 +2395,6 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
   const deleteGlobalCategory = async (id: number) => {
     await financeApi.deleteCategory(id);
     await loadFinanceData();
-  };
-  const handleLogout = () => {
-    localStorage.removeItem("token");
-    localStorage.removeItem(sectionStorageKey);
-    setOperations([]);
-    setProjects([]);
-    setApiCategories([]);
-    setLiveCategories(initialLiveCategories);
-    setSelectedProjectNames([]);
-    setUser({ name: "Гость" });
-    navigate("login");
   };
 
   useEffect(() => {
@@ -2503,29 +2406,40 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
   }, [projects]);
   const [periodType, setPeriodType] = useState<ReportingPeriodType>("month");
   const [selectedPeriod, setSelectedPeriod] = useState(() => currentPeriodKey("month"));
+  const [openHeaderPopover, setOpenHeaderPopover] = useState<"notifications" | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
+  const notificationsPopoverRef = useRef<HTMLDivElement>(null);
   const navigateSection = (nextSection: CabinetSection) => {
     setSection(nextSection);
     try {
       localStorage.setItem(sectionStorageKey, nextSection);
     } catch (error) {
-      console.error("Не удалось сохранить активный раздел Bifintra.", error);
+      console.error("Не удалось сохранить активный раздел Finzentra.", error);
     }
     if (nextSection !== "statement") setReviewFileName(null);
   };
 
   useEffect(() => {
-    if (!helpOpen) return;
+    if (!openHeaderPopover && !helpOpen) return;
+    const closeOnPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node
+        && !notificationsPopoverRef.current?.contains(event.target)) {
+        setOpenHeaderPopover(null);
+      }
+    };
     const closeOnEscape = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") {
+        setOpenHeaderPopover(null);
         setHelpOpen(false);
       }
     };
+    document.addEventListener("pointerdown", closeOnPointerDown);
     document.addEventListener("keydown", closeOnEscape);
     return () => {
+      document.removeEventListener("pointerdown", closeOnPointerDown);
       document.removeEventListener("keydown", closeOnEscape);
     };
-  }, [helpOpen]);
+  }, [openHeaderPopover, helpOpen]);
 
   const activeCategoryNames: Record<OperationType, string[]> = {
     expense: liveCategories.expenses.filter((c) => c.active).map((c) => c.name),
@@ -2606,12 +2520,8 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
   const saveOperation = async (operation: Operation) => {
     const project = projects.find((item) => item.name === operation.project && !item.archived);
     if (!project) throw new Error("Выбранный проект не найден или находится в архиве");
-    const projectId = Number(project.id);
     const type = toApiTransactionType(operation.type);
-    const normalizedName = operation.category.trim().toLocaleLowerCase();
-    let category =
-      apiCategories.find((item) => item.project_id === projectId && item.name.toLocaleLowerCase() === normalizedName && item.type === type && item.is_active) ??
-      apiCategories.find((item) => item.project_id == null && item.name.toLocaleLowerCase() === normalizedName && item.type === type && item.is_active);
+    let category = apiCategories.find((item) => item.name.toLocaleLowerCase() === operation.category.toLocaleLowerCase() && item.type === type && item.is_active);
     if (!category) {
       category = await financeApi.createCategory({ name: operation.category.trim(), type, is_active: true });
       setApiCategories((items) => [...items, category!]);
@@ -2619,7 +2529,7 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
       setLiveCategories((items) => ({ ...items, [bucket]: [...items[bucket], { id: String(category!.id), name: category!.name, system: category!.is_system, active: true }] }));
     }
     const payload = {
-      project_id: projectId, category_id: category.id, type,
+      project_id: Number(project.id), category_id: category.id, type,
       amount: Math.abs(operation.amount), date_fact: uiDateToApiDate(operation.date),
       date_period: uiDateToApiDate(operation.periodDate), comment: operation.comment.trim() || null,
       attachment_url: null,
@@ -2684,7 +2594,7 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
         <button type="button" className="sidebar-help" onClick={() => setHelpOpen(true)} aria-haspopup="dialog">
           <span>?</span><div><strong>Нужна помощь?</strong><p>Справка по сервису</p></div><CabinetIcon name="chevron" />
         </button>
-        <button className="user-profile" onClick={handleLogout} title="Выйти из аккаунта">
+        <button className="user-profile" onClick={() => { localStorage.removeItem("token"); setUser({ name: "Гость" }); navigate("home"); }}>
           <span className="user-profile__avatar">{userName.charAt(0).toUpperCase()}</span><span><strong>{userName}</strong></span><CabinetIcon name="more" />
         </button>
       </aside>
@@ -2693,6 +2603,24 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
         {!(section === "statement" && reviewFileName !== null) && <header className="cabinet-header">
           <div><p>{sectionTitles[section][1]}</p><h1>{sectionTitles[section][0]}</h1></div>
           <div className="cabinet-header__actions">
+            <div className="header-popover-anchor" ref={notificationsPopoverRef}>
+              <button
+                type="button"
+                className="notification-button"
+                aria-label="Уведомления"
+                aria-haspopup="dialog"
+                aria-expanded={openHeaderPopover === "notifications"}
+                onClick={() => setOpenHeaderPopover((current) => current === "notifications" ? null : "notifications")}
+              >
+                <CabinetIcon name="bell" />
+              </button>
+              {openHeaderPopover === "notifications" && (
+                <div className="header-popover notifications-popover" role="dialog" aria-label="Уведомления">
+                  <strong>Уведомления</strong>
+                  <p role="status">Новых уведомлений нет</p>
+                </div>
+              )}
+            </div>
             {section !== "statement" && <button className="cabinet-primary" onClick={openNewOperation}><CabinetIcon name="plus" /><span>Добавить операцию</span></button>}
           </div>
         </header>}
@@ -2708,17 +2636,7 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
             setOperations((current) => current.map((operation) => operation.project === previousName ? { ...operation, project: nextName } : operation));
             setSelectedProjectNames((current) => current.map((name) => name === previousName ? nextName : name));
           }} />}
-          {section === "settings" && (
-            <SettingsContent
-              categories={liveCategories}
-              operations={operations}
-              onAddCategory={addGlobalCategory}
-              onRenameCategory={renameGlobalCategory}
-              onToggleCategory={toggleGlobalCategory}
-              onDeleteCategory={deleteGlobalCategory}
-              onLogout={handleLogout}
-            />
-          )}
+          {section === "settings" && <SettingsContent categories={liveCategories} operations={operations} onAddCategory={addGlobalCategory} onToggleCategory={toggleGlobalCategory} onDeleteCategory={deleteGlobalCategory} />}
           {section === "statement" && (
             <BankStatementUpload
               projects={projects}
@@ -2746,7 +2664,7 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
                   <CabinetIcon name="x" />
                 </button>
               </div>
-              <p className="operation-delete-modal__message">Операция «{pendingDeletion.comment || pendingDeletion.category}» будет удалена.</p>
+              <p className="operation-delete-modal__message">Операция «{pendingDeletion.comment}» будет удалена.</p>
               <div className="directory-modal__actions">
                 <button type="button" className="directory-btn directory-btn--ghost" disabled={deletingOperation} onClick={() => setPendingDeletion(null)}>Отмена</button>
                 <button type="button" className="directory-btn directory-btn--danger" disabled={deletingOperation} onClick={confirmOperationDeletion}>
@@ -2768,8 +2686,7 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
             onSaved={async (op) => {
               try {
                 const saved = await saveOperation(op);
-                const opLabel = saved.comment || saved.category;
-                setOpNotice(`Операция «${opLabel}» ${editingOperation ? "обновлена" : "добавлена"}`);
+                setOpNotice(`Операция «${saved.comment}» ${editingOperation ? "обновлена" : "добавлена"}`);
                 setDrawerOpen(false);
                 window.setTimeout(() => setOpNotice(""), 3200);
               } catch (cause) {
@@ -2850,11 +2767,6 @@ export default function App() {
   }, []);
 
   const navigate = (next: Screen) => {
-    if (next === "app" && !localStorage.getItem("token")) {
-      setScreen("login");
-      window.scrollTo({ top: 0, behavior: "smooth" });
-      return;
-    }
     setScreen(next);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -2863,14 +2775,12 @@ export default function App() {
     return (
       <div className="destination" role="status" aria-live="polite">
         <div className="destination__content">
-          <p className="auth-kicker">Bifintra</p>
+          <p className="auth-kicker">Finzentra</p>
           <h1>Восстанавливаем рабочее пространство…</h1>
         </div>
       </div>
     );
   }
-
-  const isAuthenticated = Boolean(localStorage.getItem("token"));
 
   return (
     <AppUserContext.Provider value={{ user, setUser }}>
@@ -2878,7 +2788,7 @@ export default function App() {
       {screen === "login" && <Login navigate={navigate} />}
       {screen === "recover" && <Recovery navigate={navigate} />}
       {screen === "new-password" && <NewPassword navigate={navigate} />}
-      {screen === "app" && (isAuthenticated ? <AppDestination navigate={navigate} /> : <Login navigate={navigate} />)}
+      {screen === "app" && <AppDestination navigate={navigate} />}
       {screen === "home" && <Home navigate={navigate} />}
     </AppUserContext.Provider>
   );
