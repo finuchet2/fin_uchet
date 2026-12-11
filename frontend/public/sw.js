@@ -1,4 +1,4 @@
-const CACHE_NAME = "bifintra-shell-v2"
+const CACHE_NAME = "bifintra-shell-v3"
 
 const SHELL_ASSETS = [
   "./",

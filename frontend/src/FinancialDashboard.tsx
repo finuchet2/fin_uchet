@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type SetStateAction } fro
 import { createPortal } from "react-dom";
 import { ArrowDownRight, ArrowUpRight, ChevronDown, ChevronRight, Percent } from "lucide-react";
 import CustomSelect from "./CustomSelect";
+import FinancialCharts from "./FinancialCharts";
 import TruncatedValue from "./TruncatedValue";
 import { currencyTruncationThreshold, formatThresholdCurrency } from "./currency";
 
@@ -287,8 +288,13 @@ function percent(value: number, income: number) {
   })}%`;
 }
 
+function roundMoney(value: number) {
+  const rounded = Math.round((value + Number.EPSILON) * 100) / 100;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
 function amountFor(operation: Operation) {
-  return Math.abs(operation.amount);
+  return roundMoney(Math.abs(operation.amount));
 }
 
 function ProjectOptions({
@@ -427,16 +433,16 @@ export default function FinancialDashboard({
     };
     for (const operation of items) {
       const amount = amountFor(operation);
-      totals[operation.type] += amount;
+      totals[operation.type] = roundMoney(totals[operation.type] + amount);
       categories[operation.type].set(
         operation.category,
-        (categories[operation.type].get(operation.category) ?? 0) + amount,
+        roundMoney((categories[operation.type].get(operation.category) ?? 0) + amount),
       );
     }
     return {
       totals,
       categories,
-      profit: totals.income - totals.expense - totals.tax,
+      profit: roundMoney(totals.income - totals.expense - totals.tax),
     };
   };
 
@@ -479,12 +485,15 @@ export default function FinancialDashboard({
   const groupValue = (summary: ReturnType<typeof summarize>, group: GroupType) =>
     summary.totals[group];
   const groupIncome = (summary: ReturnType<typeof summarize>) => summary.totals.income;
-  const deltaPercent = (base: number, next: number) => {
+  const deltaPercent = (baseRaw: number, nextRaw: number) => {
+    const base = roundMoney(baseRaw);
+    const next = roundMoney(nextRaw);
     if (base === 0) return next === 0 ? "0%" : "—";
-    const change = ((next - base) / Math.abs(base)) * 100;
+    const change = roundMoney(((next - base) / Math.abs(base)) * 100);
     return `${change > 0 ? "+" : ""}${change.toLocaleString("ru-RU", { maximumFractionDigits: 2 })}%`;
   };
-  const varianceClass = (type: GroupType | "profit", delta: number) => {
+  const varianceClass = (type: GroupType | "profit", deltaRaw: number) => {
+    const delta = roundMoney(deltaRaw);
     if (delta === 0) return "variance--neutral";
     const favorable = type === "expense" || type === "tax" ? delta < 0 : delta > 0;
     return favorable ? "variance--good" : "variance--bad";
@@ -627,36 +636,55 @@ export default function FinancialDashboard({
 
       <section className="report-summary" aria-label="Ключевые показатели периода">
         {[
-          { title: "Доходы", value: first.totals.income, className: "report-summary-card--income", group: "income" as const },
-          { title: "Расходы", value: first.totals.expense, className: "report-summary-card--expense", group: "expense" as const },
-          { title: "Налоги", value: first.totals.tax, className: "report-summary-card--tax", group: "tax" as const },
-          { title: "Чистая прибыль / Итог периода", value: first.profit, className: "report-summary-card--profit", signed: true },
-        ].map((item) => (
-          <article className={`report-summary-card ${item.className}`} key={item.title}>
-            <div className="report-summary-card__head">
-              <p>{item.title}</p>
-              {item.className !== "report-summary-card--profit" && (
-                <span className="report-summary-card__icon" aria-hidden="true">
-                  {item.className === "report-summary-card--income" && <ArrowUpRight />}
-                  {item.className === "report-summary-card--expense" && <ArrowDownRight />}
-                  {item.className === "report-summary-card--tax" && <Percent />}
-                </span>
+          { title: "Доходы", value: first.totals.income, compareValue: second.totals.income, className: "report-summary-card--income", group: "income" as const },
+          { title: "Расходы", value: first.totals.expense, compareValue: second.totals.expense, className: "report-summary-card--expense", group: "expense" as const },
+          { title: "Налоги", value: first.totals.tax, compareValue: second.totals.tax, className: "report-summary-card--tax", group: "tax" as const },
+          { title: "Чистая прибыль / Итог периода", value: first.profit, compareValue: second.profit, className: "report-summary-card--profit", signed: true },
+        ].map((item) => {
+          const cardDelta = roundMoney(item.value - item.compareValue);
+          const comparisonTone = varianceClass(item.group ?? "profit", cardDelta);
+          return (
+            <article className={`report-summary-card ${item.className}`} key={item.title}>
+              <div className="report-summary-card__head">
+                <p>{item.title}</p>
+                {item.className !== "report-summary-card--profit" && (
+                  <span className="report-summary-card__icon" aria-hidden="true">
+                    {item.className === "report-summary-card--income" && <ArrowUpRight />}
+                    {item.className === "report-summary-card--expense" && <ArrowDownRight />}
+                    {item.className === "report-summary-card--tax" && <Percent />}
+                  </span>
+                )}
+              </div>
+              <strong>
+                <TruncatedValue
+                  className={`report-summary-card__value${Math.abs(item.value) >= 10_000_000 ? " report-summary-card__value--large" : Math.abs(item.value) >= 1_000_000 ? " report-summary-card__value--medium" : ""}`}
+                  value={formatReportValue(item.value, first.totals.income, "signed" in item && item.signed)}
+                  tooltipValue={formatExactReportValue(item.value, first.totals.income, "signed" in item && item.signed)}
+                  showTooltip={reportView === "percent" || Math.abs(item.value) >= currencyTruncationThreshold}
+                />
+              </strong>
+              <small>
+                {periodLabel(effectivePeriod, periodType)} · {accountingMethod === "pnl" ? "Метод начисления" : "Кассовый метод"}
+              </small>
+              {compareEnabled && (
+                <div className={`report-summary-card__delta ${comparisonTone}`}>
+                  <span>{currency(cardDelta, true)} ({deltaPercent(item.compareValue, item.value)})</span>
+                  <small>к {periodLabel(effectiveComparison, periodType)}</small>
+                </div>
               )}
-            </div>
-            <strong>
-              <TruncatedValue
-                className={`report-summary-card__value${Math.abs(item.value) >= 10_000_000 ? " report-summary-card__value--large" : Math.abs(item.value) >= 1_000_000 ? " report-summary-card__value--medium" : ""}`}
-                value={formatReportValue(item.value, first.totals.income, "signed" in item && item.signed)}
-                tooltipValue={formatExactReportValue(item.value, first.totals.income, "signed" in item && item.signed)}
-                showTooltip={reportView === "percent" || Math.abs(item.value) >= currencyTruncationThreshold}
-              />
-            </strong>
-            <small>
-              {periodLabel(effectivePeriod, periodType)} · {accountingMethod === "pnl" ? "Метод начисления" : "Кассовый метод"}
-            </small>
-          </article>
-        ))}
+            </article>
+          );
+        })}
       </section>
+
+      <FinancialCharts
+        filteredOperations={filteredOperations}
+        periodOperations={periodOperations}
+        periodType={periodType}
+        selectedPeriod={effectivePeriod}
+        accountingMethod={accountingMethod}
+        periodLabelText={periodLabel(effectivePeriod, periodType)}
+      />
 
       <section className="financial-report" aria-label="Финансовый отчёт по категориям">
         <div className="financial-report__heading">
@@ -676,7 +704,7 @@ export default function FinancialDashboard({
           {(["income", "expense", "tax"] as const).map((group) => {
             const firstTotal = groupValue(tableFirst, group);
             const secondTotal = groupValue(tableSecond, group);
-            const delta = secondTotal - firstTotal;
+            const delta = roundMoney(secondTotal - firstTotal);
             return (
               <section className="financial-group" key={group}>
                 <button
@@ -709,7 +737,7 @@ export default function FinancialDashboard({
                 {expandedGroups[group] && categoryRows(group).map((category) => {
                   const value1 = tableFirst.categories[group].get(category) ?? 0;
                   const value2 = tableSecond.categories[group].get(category) ?? 0;
-                  const categoryDelta = value2 - value1;
+                  const categoryDelta = roundMoney(value2 - value1);
                   return (
                     <div className="financial-table__row" key={`${group}-${category}`}>
                       <span>{category}</span>
@@ -737,22 +765,34 @@ export default function FinancialDashboard({
             <span><i aria-hidden="true">=</i><strong>Чистая прибыль (Итог периода)</strong></span>
             <strong data-col-label={compareEnabled ? periodLabel(tableFirstPeriod, periodType) : undefined}><TruncatedValue className={`financial-report-value${Math.abs(tableFirst.profit) >= 1_000_000 ? " financial-report-value--large" : ""}`} value={formatReportValue(tableFirst.profit, tableFirst.totals.income, true)} tooltipValue={formatExactReportValue(tableFirst.profit, tableFirst.totals.income, true)} showTooltip={reportView === "percent" || Math.abs(tableFirst.profit) >= currencyTruncationThreshold} /></strong>
             {compareEnabled && <strong data-col-label={periodLabel(tableSecondPeriod, periodType)}><TruncatedValue className={`financial-report-value${Math.abs(tableSecond.profit) >= 1_000_000 ? " financial-report-value--large" : ""}`} value={formatReportValue(tableSecond.profit, tableSecond.totals.income, true)} tooltipValue={formatExactReportValue(tableSecond.profit, tableSecond.totals.income, true)} showTooltip={reportView === "percent" || Math.abs(tableSecond.profit) >= currencyTruncationThreshold} /></strong>}
-            {compareEnabled && (
-              <strong className={varianceClass("profit", tableSecond.profit - tableFirst.profit)} data-col-label="Отклонение">
-                <TruncatedValue
-                  className={`financial-report-value${Math.abs(tableSecond.profit - tableFirst.profit) >= 1_000_000 ? " financial-report-value--large" : ""}`}
-                  value={`${currency(tableSecond.profit - tableFirst.profit, true)} ${deltaPercent(tableFirst.profit, tableSecond.profit)}`}
-                  tooltipValue={`${exactCurrency(tableSecond.profit - tableFirst.profit, true)} ${deltaPercent(tableFirst.profit, tableSecond.profit)}`}
-                  showTooltip={reportView === "percent" || Math.abs(tableSecond.profit - tableFirst.profit) >= currencyTruncationThreshold}
-                >
-                  <>{currency(tableSecond.profit - tableFirst.profit, true)}<small>{deltaPercent(tableFirst.profit, tableSecond.profit)}</small></>
-                </TruncatedValue>
-              </strong>
-            )}
+            {compareEnabled && (() => {
+              const profitDelta = roundMoney(tableSecond.profit - tableFirst.profit);
+              return (
+                <strong className={varianceClass("profit", profitDelta)} data-col-label="Отклонение">
+                  <TruncatedValue
+                    className={`financial-report-value${Math.abs(profitDelta) >= 1_000_000 ? " financial-report-value--large" : ""}`}
+                    value={`${currency(profitDelta, true)} ${deltaPercent(tableFirst.profit, tableSecond.profit)}`}
+                    tooltipValue={`${exactCurrency(profitDelta, true)} ${deltaPercent(tableFirst.profit, tableSecond.profit)}`}
+                    showTooltip={reportView === "percent" || Math.abs(profitDelta) >= currencyTruncationThreshold}
+                  >
+                    <>{currency(profitDelta, true)}<small>{deltaPercent(tableFirst.profit, tableSecond.profit)}</small></>
+                  </TruncatedValue>
+                </strong>
+              );
+            })()}
           </div>
         </div>
-        {periodOperations.length === 0 && (
+        {!compareEnabled && periodOperations.length === 0 && (
           <p className="financial-report__empty">За выбранный период операций нет. Отчёт показывает нулевые значения.</p>
+        )}
+        {compareEnabled && periodOperations.length === 0 && comparisonOperations.length === 0 && (
+          <p className="financial-report__empty">За выбранные периоды операций нет. Отчёт показывает нулевые значения.</p>
+        )}
+        {compareEnabled && periodOperations.length === 0 && comparisonOperations.length > 0 && (
+          <p className="financial-report__empty">В периоде «{periodLabel(effectivePeriod, periodType)}» операций нет; в таблице показаны данные периода сравнения.</p>
+        )}
+        {compareEnabled && periodOperations.length > 0 && comparisonOperations.length === 0 && (
+          <p className="financial-report__empty">В периоде сравнения «{periodLabel(effectiveComparison, periodType)}» операций нет; его показатели равны нулю.</p>
         )}
       </section>
 

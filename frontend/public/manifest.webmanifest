@@ -1,6 +1,7 @@
 {
   "name": "Bifintra — финансовый учёт для предпринимателей",
   "short_name": "Bifintra",
+  "id": "./",
   "description": "Учёт доходов, расходов и налогов по проектам: отчёты P&L и Cash Flow.",
   "lang": "ru",
   "start_url": "./",
