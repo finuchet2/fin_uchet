@@ -1987,3 +1987,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(47, 112, 183
   min-width: 250px;
   min-height: 44px;
 }
+
+.auth-card--register .yandex-login {
+  margin-top: 24px;
+}
