@@ -383,10 +383,11 @@ function Registration({ navigate }: { navigate: (screen: Screen) => void }) {
         "https://bifintra.ru",
         {
           view: "button",
-          parentId: "yandex-register-button",
+          parentId: "yandex-login-button",
           buttonView: "main",
+          buttonTheme: "light",
           buttonSize: "m",
-	  
+          buttonBorderRadius: 12,	  
         }
       );
 
@@ -578,6 +579,7 @@ function Login({ navigate }: { navigate: (screen: Screen) => void }) {
           buttonView: "main",
           buttonTheme: "light",
           buttonSize: "m",
+   	  buttonBorderRadius: 12,
         }
       );
 
