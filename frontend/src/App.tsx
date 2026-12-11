@@ -385,9 +385,8 @@ function Registration({ navigate }: { navigate: (screen: Screen) => void }) {
           view: "button",
           parentId: "yandex-register-button",
           buttonView: "main",
-          buttonTheme: "light",
           buttonSize: "m",
-	  buttonBorderRadius: 12,
+	  
         }
       );
 
