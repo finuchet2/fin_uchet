@@ -487,7 +487,7 @@ function Registration({ navigate }: { navigate: (screen: Screen) => void }) {
           <span />
           <p>{success ? "Аккаунт создан. Переходим в Bifintra…" : "После регистрации вы автоматически перейдёте на главный экран"}</p>
         </div>
-        <p className="auth-switch">
+        <p className="function Loginauth-switch">
           Уже есть аккаунт?{" "}
           <button type="button" onClick={() => navigate("login")}>Войти</button>
         </p>
@@ -502,6 +502,56 @@ function Login({ navigate }: { navigate: (screen: Screen) => void }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const yandexButtonRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+  let cancelled = false;
+
+  const initYandex = async () => {
+    try {
+      const yandex = (window as any).YaAuthSuggest;
+      if (!yandex) return;
+
+      const { handler } = await yandex.init(
+        {
+          client_id: "YCAJEEK2IGtca8z45Acrl42Bw",
+          response_type: "token",
+          redirect_uri: "https://bifintra.ru/yandex-token.html",
+        },
+        "https://bifintra.ru",
+        {
+          view: "button",
+          parentId: "yandex-login-button",
+          buttonView: "main",
+          buttonTheme: "light",
+          buttonSize: "m",
+        }
+      );
+
+      const data = await handler();
+      if (cancelled || !data?.access_token) return;
+
+      setLoading(true);
+      const auth = await apiRequest<{ access_token: string }>("/auth/yandex", {
+        method: "POST",
+        body: { access_token: data.access_token },
+      });
+
+      localStorage.setItem("token", auth.access_token);
+      const profile = await apiRequest<{ id: number; name?: string | null }>("/auth/me");
+      setUser({ id: profile.id, name: profile.name || "Пользователь" });
+      navigate("app");
+    } catch {
+      if (!cancelled) setError("Не удалось войти через Яндекс. Попробуйте ещё раз.");
+    } finally {
+      if (!cancelled) setLoading(false);
+    }
+  };
+
+  initYandex();
+  return () => {
+    cancelled = true;
+  };
+}, []);
 
   const handlePhoneKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (
@@ -566,6 +616,8 @@ function Login({ navigate }: { navigate: (screen: Screen) => void }) {
     }
   };
 
+
+
   return (
     <AuthLayout navigate={navigate}>
       <section className="auth-card">
@@ -587,6 +639,9 @@ function Login({ navigate }: { navigate: (screen: Screen) => void }) {
             {loading ? "Входим..." : "Войти"}
           </PrimaryButton>
         </form>
+	<div className="yandex-login">
+          <div id="yandex-login-button" ref={yandexButtonRef}></div>
+        </div>	
         <p className="auth-switch">
           Нет аккаунта?{" "}
           <button type="button" onClick={() => navigate("register")}>Зарегистрироваться</button>

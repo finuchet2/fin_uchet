@@ -82,3 +82,104 @@ def login_for_access_token(
 @router.get("/me", response_model=UserResponse)
 def get_me(current_user: User = Depends(get_current_user)):
     return current_user
+
+class YandexLoginRequest(BaseModel):
+    access_token: str
+
+
+@router.post("/yandex", response_model=Token)
+def yandex_login(
+    login_data: YandexLoginRequest,
+    db: Session = Depends(get_db),
+):
+    import json
+    import os
+    import urllib.error
+    import urllib.request
+    from sqlalchemy.exc import IntegrityError
+
+    oauth_token = login_data.access_token.strip()
+
+    if not oauth_token or len(oauth_token) > 4096:
+        raise HTTPException(status_code=401, detail="Некорректный токен Яндекса")
+
+    client_id = os.getenv("YANDEX_CLIENT_ID")
+    if not client_id:
+        raise HTTPException(status_code=500, detail="Не настроен Яндекс OAuth")
+
+    request = urllib.request.Request(
+        "https://login.yandex.ru/info?format=json",
+        headers={
+            "Authorization": f"OAuth {oauth_token}",
+            "Accept": "application/json",
+        },
+    )
+
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            profile = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError:
+        raise HTTPException(status_code=401, detail="Яндекс не подтвердил авторизацию")
+    except (urllib.error.URLError, TimeoutError):
+        raise HTTPException(status_code=502, detail="Сервис Яндекса временно недоступен")
+    except (ValueError, UnicodeDecodeError):
+        raise HTTPException(status_code=502, detail="Некорректный ответ Яндекса")
+
+    if not isinstance(profile, dict):
+        raise HTTPException(status_code=401, detail="Некорректный ответ Яндекса")
+
+    if str(profile.get("client_id", "")) != client_id:
+        raise HTTPException(status_code=401, detail="Токен выдан для другого приложения")
+
+    yandex_id = str(profile.get("id", "")).strip()
+    if not yandex_id:
+        raise HTTPException(status_code=401, detail="Не получен ID пользователя Яндекса")
+
+    user = db.query(User).filter(User.yandex_id == yandex_id).first()
+
+    if not user:
+        email = profile.get("default_email")
+        email = str(email).strip().lower() if email else None
+
+        if email:
+            existing_user = db.query(User).filter(User.email == email).first()
+            if existing_user:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Аккаунт с таким email уже существует. Войдите обычным способом.",
+                )
+
+        name = (
+            profile.get("real_name")
+            or profile.get("display_name")
+            or profile.get("login")
+            or "Пользователь"
+        )
+        name = str(name).strip()[:100] or "Пользователь"
+
+        user = User(
+            name=name,
+            email=email,
+            yandex_id=yandex_id,
+        )
+
+        db.add(user)
+
+        try:
+            db.commit()
+            db.refresh(user)
+        except IntegrityError:
+            db.rollback()
+            user = db.query(User).filter(User.yandex_id == yandex_id).first()
+            if not user:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Не удалось создать аккаунт. Попробуйте ещё раз.",
+                )
+
+    access_token = create_access_token(data={"sub": str(user.id)})
+
+    return {
+        "access_token": access_token,
+        "token_type": "bearer",
+    }
