@@ -513,7 +513,7 @@ function Login({ navigate }: { navigate: (screen: Screen) => void }) {
 
       const { handler } = await yandex.init(
         {
-          client_id: "YCAJEEK2IGtca8z45Acrl42Bw",
+          client_id: "fdd1145c66ae454cb6fe35e6c3d6b9cd",
           response_type: "token",
           redirect_uri: "https://bifintra.ru/yandex-token.html",
         },
