@@ -1979,3 +1979,10 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(47, 112, 183
   display: flex;
   justify-content: center;
 }
+
+#yandex-login-button,
+#yandex-register-button {
+  width: 100%;
+  min-width: 250px;
+  min-height: 44px;
+}
