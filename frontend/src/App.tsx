@@ -387,6 +387,7 @@ function Registration({ navigate }: { navigate: (screen: Screen) => void }) {
           buttonView: "main",
           buttonTheme: "light",
           buttonSize: "m",
+	  buttonBorderRadius: 12,
         }
       );
 
