@@ -1976,7 +1976,6 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(47, 112, 183
 
 
 .yandex-login {
-  margin-top: 10px;
   display: flex;
   justify-content: center;
 }
