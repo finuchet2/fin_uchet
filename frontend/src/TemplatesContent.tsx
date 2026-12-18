@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { AlertCircle, ArrowDownToLine, ExternalLink, FileSpreadsheet, FileText, Heart, Search, X } from "lucide-react";
+import { AlertCircle, ArrowDownToLine, Check, ExternalLink, FileSpreadsheet, FileText, Heart, Search, X } from "lucide-react";
 import CustomSelect from "./CustomSelect";
+import { formatOperationCount } from "./types/import";
 
 const categories = [
   "Учёт доходов и расходов",
@@ -216,13 +217,26 @@ const categoryDetails: Record<TemplateCategory, { tasks: string; audience: strin
   },
 };
 
-export default function TemplatesContent() {
+type TemplateArticle = {
+  id: string;
+  name: string;
+  kind: string;
+  system: boolean;
+  active: boolean;
+  operationCount: number;
+};
+
+export default function TemplatesContent({ articles }: { articles: TemplateArticle[] }) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   const [favorites, setFavorites] = useState<string[]>([]);
   const [activeTemplate, setActiveTemplate] = useState<FinancialTemplate | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [toast, setToast] = useState("");
+  const [articlePickerOpen, setArticlePickerOpen] = useState(false);
+  const [articleQuery, setArticleQuery] = useState("");
+  const [pendingArticleId, setPendingArticleId] = useState<string | null>(null);
+  const [selectedArticles, setSelectedArticles] = useState<Record<string, string>>({});
 
   useEffect(() => {
     const timer = window.setTimeout(() => setIsLoading(false), 350);
@@ -239,18 +253,27 @@ export default function TemplatesContent() {
     if (!activeTemplate) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setActiveTemplate(null);
+        if (articlePickerOpen) {
+          setArticlePickerOpen(false);
+        } else {
+          setActiveTemplate(null);
+        }
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [activeTemplate]);
+  }, [activeTemplate, articlePickerOpen]);
 
   const filteredTemplates = templatesWithSources.filter((template) => {
     const matchesCategory = !category || template.category === category;
     const searchText = `${template.title} ${template.description} ${template.category}`.toLocaleLowerCase("ru-RU");
     return matchesCategory && searchText.includes(query.trim().toLocaleLowerCase("ru-RU"));
   });
+  const filteredArticles = articles.filter((article) =>
+    article.name.toLocaleLowerCase("ru-RU").includes(articleQuery.trim().toLocaleLowerCase("ru-RU")));
+  const selectedArticleId = activeTemplate ? selectedArticles[activeTemplate.id] : undefined;
+  const selectedArticle = articles.find((article) => article.id === selectedArticleId);
+  const pendingArticle = articles.find((article) => article.id === pendingArticleId);
 
   const toggleFavorite = (id: string) => {
     setFavorites((current) => current.includes(id)
@@ -260,7 +283,32 @@ export default function TemplatesContent() {
 
   const closeTemplateDetails = () => {
     setActiveTemplate(null);
+    setArticlePickerOpen(false);
   };
+
+  const openArticlePicker = () => {
+    setPendingArticleId(selectedArticleId ?? null);
+    setArticleQuery("");
+    setArticlePickerOpen(true);
+  };
+
+  const confirmArticleSelection = () => {
+    if (!activeTemplate) return;
+    setSelectedArticles((current) => {
+      if (!pendingArticleId) {
+        const remaining = { ...current };
+        delete remaining[activeTemplate.id];
+        return remaining;
+      }
+      if (!pendingArticle?.active) return current;
+      return { ...current, [activeTemplate.id]: pendingArticleId };
+    });
+    setArticlePickerOpen(false);
+  };
+
+  const canConfirmArticle = pendingArticleId
+    ? Boolean(pendingArticle?.active)
+    : Boolean(selectedArticleId);
 
   const showActionError = (template: FinancialTemplate) => {
     setToast(template.action === "download"
@@ -450,6 +498,34 @@ export default function TemplatesContent() {
               </p>
             )}
             <p className="templates-modal__description">{activeTemplate.description}</p>
+            <section className="template-article-link" aria-label="Статья справочника для шаблона">
+              <div className="template-article-link__heading">
+                <div>
+                  <h3>Статья из справочника</h3>
+                  <p>Выберите существующую статью, чтобы быстро находить её при работе с шаблоном.</p>
+                </div>
+                <button type="button" className="directory-btn directory-btn--ghost" onClick={openArticlePicker}>
+                  {selectedArticle ? "Изменить выбор" : "Выбрать статью"}
+                </button>
+              </div>
+              {selectedArticle ? (
+                <div className={`template-article-link__selected${selectedArticle.active ? "" : " template-article-link__selected--hidden"}`}>
+                  <Check aria-hidden="true" />
+                  <span>
+                    <strong>{selectedArticle.name}</strong>
+                    <small>
+                      {selectedArticle.kind} · {selectedArticle.system ? "Системная" : "Пользовательская"}
+                      {selectedArticle.operationCount > 0
+                        ? ` · Используется в ${formatOperationCount(selectedArticle.operationCount)}`
+                        : " · Пока без операций"}
+                      {selectedArticle.active ? "" : " · Скрыта и недоступна для выбора"}
+                    </small>
+                  </span>
+                </div>
+              ) : (
+                <p className="template-article-link__empty">Статья пока не выбрана</p>
+              )}
+            </section>
             <div className="templates-modal__details">
               <span>Формат файла <strong>{activeTemplate.format}</strong></span>
               <span>Добавлено <strong>26 ноября 2026</strong></span>
@@ -508,6 +584,110 @@ export default function TemplatesContent() {
                 {activeTemplate.available && activeTemplate.action !== "download" && <ExternalLink aria-hidden="true" />}
                 {activeTemplate.available ? actionLabels[activeTemplate.action] : "Временно недоступен"}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {activeTemplate && articlePickerOpen && (
+        <div className="templates-modal templates-modal--article-picker" role="presentation" onClick={() => setArticlePickerOpen(false)}>
+          <div
+            className="templates-modal__card templates-article-picker"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="template-article-picker-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="templates-article-picker__heading">
+              <div>
+                <span>ШАБЛОН</span>
+                <h2 id="template-article-picker-title">Выберите существующую статью</h2>
+                <p>{activeTemplate.title}</p>
+              </div>
+              <button type="button" className="template-card__favorite" aria-label="Отменить выбор статьи" onClick={() => setArticlePickerOpen(false)}>
+                <X aria-hidden="true" />
+              </button>
+            </div>
+            <label className="templates-search templates-article-picker__search">
+              <Search aria-hidden="true" />
+              <input
+                type="search"
+                value={articleQuery}
+                onChange={(event) => setArticleQuery(event.target.value)}
+                placeholder="Поиск по названию статьи"
+                aria-label="Поиск по названию статьи"
+              />
+              {articleQuery && (
+                <button type="button" aria-label="Очистить поиск статей" onClick={() => setArticleQuery("")}>
+                  <X aria-hidden="true" />
+                </button>
+              )}
+            </label>
+            <div className="templates-article-picker__summary">
+              <strong>{articles.filter((article) => article.active).length} доступно для выбора</strong>
+              <span>Скрытые категории показаны отдельно и недоступны</span>
+            </div>
+            {filteredArticles.length > 0 ? (
+              <div className="templates-article-picker__list" role="radiogroup" aria-label="Статьи справочника">
+                {filteredArticles.map((article) => {
+                  const isSelected = pendingArticleId === article.id;
+                  return (
+                    <label
+                      className={`templates-article-option${isSelected ? " is-selected" : ""}${article.active ? "" : " is-unavailable"}`}
+                      key={article.id}
+                    >
+                      <input
+                        type="radio"
+                        name="template-article"
+                        checked={isSelected}
+                        disabled={!article.active}
+                        onChange={() => setPendingArticleId(article.id)}
+                      />
+                      <span className="templates-article-option__copy">
+                        <strong>{article.name}</strong>
+                        <small>
+                          {article.kind} · {article.system ? "Системная" : "Пользовательская"}
+                          {article.operationCount > 0
+                            ? ` · Используется в ${formatOperationCount(article.operationCount)}`
+                            : " · Пока без операций"}
+                        </small>
+                      </span>
+                      <span className={`templates-article-option__status${article.active ? "" : " templates-article-option__status--hidden"}`}>
+                        {article.active ? "Доступна" : "Скрыта"}
+                      </span>
+                      <span className="templates-article-option__check" aria-hidden="true">
+                        {isSelected && <Check />}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="templates-empty templates-article-picker__empty">
+                <span className="templates-empty__icon"><Search aria-hidden="true" /></span>
+                <h2>{articles.length === 0 ? "В справочнике пока нет статей" : "Статьи не найдены"}</h2>
+                <p>
+                  {articles.length === 0
+                    ? "Добавьте категорию в справочник, чтобы выбрать её для шаблона."
+                    : "Измените запрос или очистите поиск, чтобы увидеть статьи."}
+                </p>
+                {articleQuery && <button type="button" onClick={() => setArticleQuery("")}>Очистить поиск</button>}
+              </div>
+            )}
+            <div className="templates-article-picker__footer">
+              <button
+                type="button"
+                className="directory-btn directory-btn--ghost templates-article-picker__clear"
+                disabled={pendingArticleId === null && selectedArticleId === undefined}
+                onClick={() => setPendingArticleId(null)}
+              >
+                Не использовать статью
+              </button>
+              <div>
+                <button type="button" className="directory-btn directory-btn--ghost" onClick={() => setArticlePickerOpen(false)}>Отмена</button>
+                <button type="button" className="template-card__action" disabled={!canConfirmArticle} onClick={confirmArticleSelection}>
+                  {pendingArticleId ? "Выбрать статью" : "Снять выбор"}
+                </button>
+              </div>
             </div>
           </div>
         </div>

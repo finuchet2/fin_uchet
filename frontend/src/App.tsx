@@ -19,10 +19,11 @@ import BankStatementUpload from "./BankStatementUpload";
 import CustomSelect from "./CustomSelect";
 import TemplatesContent from "./TemplatesContent";
 import TruncatedValue from "./TruncatedValue";
+import ContextTooltip from "./ContextTooltip";
 import { currencyTruncationThreshold, formatThresholdCurrency } from "./currency";
 import { usePersistentState } from "./hooks/usePersistentState";
 import { apiRequest } from "./api/client";
-import type { LedgerOperationInput } from "./types/import";
+import { formatOperationCount, type LedgerOperationInput } from "./types/import";
 
 type Screen = "home" | "register" | "login" | "recover" | "new-password" | "app";
 
@@ -1134,7 +1135,11 @@ function DateField({ label, value, onChange, hint, onInvalid, error, alignCalend
 
   return (
     <div className="drawer-field">
-      <label className="drawer-field__label" htmlFor={inputId}>{label} <span className="drawer-field__required" aria-hidden="true">*</span></label>
+      <label className="drawer-field__label" htmlFor={inputId}>
+        {label}
+        {hint && <ContextTooltip content={hint} placement="bottom" />}
+        <span className="drawer-field__required" aria-hidden="true">*</span>
+      </label>
       <div className="date-input" ref={containerRef}>
         <input
           id={inputId}
@@ -1159,7 +1164,6 @@ function DateField({ label, value, onChange, hint, onInvalid, error, alignCalend
       </div>
       {portalPicker && typeof document !== "undefined" ? createPortal(portalPicker, document.body) : null}
       {error && <p className="drawer-field__error">{error}</p>}
-      <p className="drawer-field__hint">{hint}</p>
     </div>
   );
 }
@@ -1181,6 +1185,21 @@ function DashboardContent({ projects, operations, periodType, selectedPeriod, on
 }
 
 type OperationFilter = "all" | OperationType;
+type OperationSortKey = "date" | "periodDate" | "category" | "project" | "comment" | "amount";
+type OperationSortDirection = "asc" | "desc";
+
+const operationSortLabels: Record<OperationSortKey, string> = {
+  date: "Дата факта",
+  periodDate: "Дата периода",
+  category: "Категория",
+  project: "Проект",
+  comment: "Комментарий",
+  amount: "Сумма",
+};
+
+function isOperationSortKey(value: string): value is OperationSortKey {
+  return Object.prototype.hasOwnProperty.call(operationSortLabels, value);
+}
 
 function OperationsContent({ operations, projects, onAdd, onDelete, onEdit, periodType, selectedPeriod }: {
   operations: Operation[];
@@ -1203,7 +1222,16 @@ function OperationsContent({ operations, projects, onAdd, onDelete, onEdit, peri
   const [selectedQuarter, setSelectedQuarter] = useState("1");
   const [rangeStart, setRangeStart] = useState("");
   const [rangeEnd, setRangeEnd] = useState("");
-  const [dateSortDirection, setDateSortDirection] = useState<"desc" | "asc">("desc");
+  const [sort, setSort] = useState<{ key: OperationSortKey; direction: OperationSortDirection }>({
+    key: "date",
+    direction: "desc",
+  });
+
+  const selectSortKey = (key: OperationSortKey) => {
+    setSort((current) => current.key === key
+      ? { ...current, direction: current.direction === "desc" ? "asc" : "desc" }
+      : { key, direction: "asc" });
+  };
 
   const matches = operations.map((operation, index) => ({ operation, index })).filter(({ operation: op }) => {
     if (filter !== "all" && op.type !== filter) return false;
@@ -1236,10 +1264,22 @@ function OperationsContent({ operations, projects, onAdd, onDelete, onEdit, peri
     }
     return true;
   }).sort((a, b) => {
-    const dateA = parseDateInput(a.operation.date)?.getTime() ?? 0;
-    const dateB = parseDateInput(b.operation.date)?.getTime() ?? 0;
-    const dateOrder = dateSortDirection === "desc" ? dateB - dateA : dateA - dateB;
-    return dateOrder || b.index - a.index;
+    const operationA = a.operation;
+    const operationB = b.operation;
+    let order: number;
+    if (sort.key === "date" || sort.key === "periodDate") {
+      const dateA = parseDateInput(operationA[sort.key])?.getTime() ?? 0;
+      const dateB = parseDateInput(operationB[sort.key])?.getTime() ?? 0;
+      order = dateA - dateB;
+    } else if (sort.key === "amount") {
+      order = operationA.amount - operationB.amount;
+    } else {
+      order = operationA[sort.key].localeCompare(operationB[sort.key], "ru", {
+        numeric: true,
+        sensitivity: "base",
+      });
+    }
+    return (sort.direction === "desc" ? -order : order) || b.index - a.index;
   });
 
   const counts: Record<OperationFilter, number> = {
@@ -1253,6 +1293,34 @@ function OperationsContent({ operations, projects, onAdd, onDelete, onEdit, peri
     setSelectedProjects((current) => current.includes(projectName)
       ? current.filter((name) => name !== projectName)
       : [...current, projectName]);
+  };
+
+  const renderSortHeader = (key: OperationSortKey, className = "") => {
+    const isActive = sort.key === key;
+    return (
+      <th
+        key={key}
+        scope="col"
+        className={`${className}${isActive ? " is-sorted" : ""}`}
+        aria-sort={isActive ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}
+      >
+        <button
+          type="button"
+          className="operations-sort-button"
+          aria-label={`Сортировать по столбцу «${operationSortLabels[key]}»${isActive ? `, сейчас ${sort.direction === "asc" ? "по возрастанию" : "по убыванию"}` : ""}`}
+          onClick={() => selectSortKey(key)}
+        >
+          <span>{operationSortLabels[key]}</span>
+          <svg className="operations-sort-icon" viewBox="0 0 14 14" aria-hidden="true">
+            {isActive
+              ? sort.direction === "asc"
+                ? <path d="M7 11V3m0 0L4 6m3-3 3 3" />
+                : <path d="M7 3v8m0 0 3-3m-3 3-3-3" />
+              : <path d="M5 6V2m0 0L3 4m2-2 2 2m4 2v4m0 0L9 8m2 2 2-2" />}
+          </svg>
+        </button>
+      </th>
+    );
   };
 
   return (
@@ -1343,6 +1411,40 @@ function OperationsContent({ operations, projects, onAdd, onDelete, onEdit, peri
         </div>
       ) : (
         <div className="operations-table-card">
+          <div className="operations-mobile-sort">
+            <label className="operations-mobile-sort__field">
+              <span>Сортировать по</span>
+              <select
+                aria-label="Сортировать операции по столбцу"
+                value={sort.key}
+                onChange={(event) => {
+                  if (isOperationSortKey(event.currentTarget.value)) {
+                    selectSortKey(event.currentTarget.value);
+                  }
+                }}
+              >
+                {Object.entries(operationSortLabels).map(([key, label]) => (
+                  <option key={key} value={key}>{label}</option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="operations-mobile-sort__direction"
+              aria-label={`Изменить направление сортировки на ${sort.direction === "asc" ? "по убыванию" : "по возрастанию"}`}
+              onClick={() => setSort((current) => ({
+                ...current,
+                direction: current.direction === "asc" ? "desc" : "asc",
+              }))}
+            >
+              <svg className="operations-sort-icon" viewBox="0 0 14 14" aria-hidden="true">
+                {sort.direction === "asc"
+                  ? <path d="M7 11V3m0 0L4 6m3-3 3 3" />
+                  : <path d="M7 3v8m0 0 3-3m-3 3-3-3" />}
+              </svg>
+              <span>{sort.direction === "asc" ? "По возрастанию" : "По убыванию"}</span>
+            </button>
+          </div>
           <div className="operations-table-scroll">
           <table className="operations-table" aria-label="Список операций" style={{ width: "100%", boxSizing: "border-box", tableLayout: "fixed", borderCollapse: "collapse" }}>
             <colgroup>
@@ -1356,16 +1458,12 @@ function OperationsContent({ operations, projects, onAdd, onDelete, onEdit, peri
             </colgroup>
             <thead>
               <tr className="operations-table__head">
-                <th scope="col" className="operations-table__date-head" aria-sort={dateSortDirection === "desc" ? "descending" : "ascending"}>
-                  <button type="button" className="operations-sort-button" aria-label="Сортировать по дате факта" onClick={() => setDateSortDirection((direction) => direction === "desc" ? "asc" : "desc")}>
-                    Дата факта
-                  </button>
-                </th>
-                <th scope="col" className="operations-table__date-head">Дата периода</th>
-                <th scope="col">Категория</th>
-                <th scope="col">Проект</th>
-                <th scope="col" className="operations-table__comment-head">Комментарий</th>
-                <th scope="col" className="operations-table__sum-head">Сумма</th>
+                {renderSortHeader("date", "operations-table__date-head")}
+                {renderSortHeader("periodDate", "operations-table__date-head")}
+                {renderSortHeader("category")}
+                {renderSortHeader("project")}
+                {renderSortHeader("comment", "operations-table__comment-head")}
+                {renderSortHeader("amount", "operations-table__sum-head")}
                 <th scope="col" className="operations-table__actions-head">ДЕЙСТВИЯ</th>
               </tr>
             </thead>
@@ -1376,10 +1474,10 @@ function OperationsContent({ operations, projects, onAdd, onDelete, onEdit, peri
                 matches.map(({ operation: op }) => (
                   <Fragment key={op.id}>
                     <tr className="operations-table__row">
-                      <td className="operations-table__date"><TruncatedValue value={op.date} className="operations-table__date-value" /></td>
-                      <td className="operations-table__date"><TruncatedValue value={op.periodDate} className="operations-table__date-value" /></td>
-                      <td className="operations-table__category"><TruncatedValue value={op.category} className="operations-table__category-value" /></td>
-                      <td className="operations-table__project">
+                      <td className={`operations-table__date${sort.key === "date" ? " is-sorted" : ""}`}><TruncatedValue value={op.date} className="operations-table__date-value" /></td>
+                      <td className={`operations-table__date${sort.key === "periodDate" ? " is-sorted" : ""}`}><TruncatedValue value={op.periodDate} className="operations-table__date-value" /></td>
+                      <td className={`operations-table__category${sort.key === "category" ? " is-sorted" : ""}`}><TruncatedValue value={op.category} className="operations-table__category-value" /></td>
+                      <td className={`operations-table__project${sort.key === "project" ? " is-sorted" : ""}`}>
                         <TruncatedValue value={op.project} className="project-badge" />
                         {op.paidByPersonalFunds && (
                           <span className="personal-funds-badge" title="Оплачено личными средствами (учитывается в P&L)">
@@ -1387,8 +1485,8 @@ function OperationsContent({ operations, projects, onAdd, onDelete, onEdit, peri
                           </span>
                         )}
                       </td>
-                      <td className="operations-table__comment"><TruncatedValue value={op.comment} className="operations-table__comment-value" /></td>
-                      <td className={`operations-table__sum operations-table__sum--${op.type === "income" ? "income" : "expense"}${Math.abs(op.amount) >= 1_000_000 ? " operations-table__sum--large" : ""}`}>
+                      <td className={`operations-table__comment${sort.key === "comment" ? " is-sorted" : ""}`}><TruncatedValue value={op.comment} className="operations-table__comment-value" /></td>
+                      <td className={`operations-table__sum${sort.key === "amount" ? " is-sorted" : ""} operations-table__sum--${op.type === "income" ? "income" : "expense"}${Math.abs(op.amount) >= 1_000_000 ? " operations-table__sum--large" : ""}`}>
                         <TruncatedValue value={formatAmount(op.amount)} tooltipValue={formatThresholdCurrency(op.amount, true).exact} className="operations-table__sum-value" showTooltip={Math.abs(op.amount) >= currencyTruncationThreshold} />
                       </td>
                       <td className="operations-table__actions">
@@ -1972,10 +2070,11 @@ const initialLiveCategories: Record<CategoryTab, LiveCategory[]> = {
   ],
 };
 
-function SettingsContent({ categories, setCategories, operations }: {
+function SettingsContent({ categories, setCategories, operations, categoryOperationCounts }: {
   categories: Record<CategoryTab, LiveCategory[]>;
   setCategories: Dispatch<SetStateAction<Record<CategoryTab, LiveCategory[]>>>;
   operations: Operation[];
+  categoryOperationCounts: ReadonlyMap<string, number>;
 }) {
   const [tab, setTab] = useState<CategoryTab>("expenses");
   const [draft, setDraft] = useState("");
@@ -2053,35 +2152,52 @@ function SettingsContent({ categories, setCategories, operations }: {
         </div>
       )}
       <div className="category-list">
-        {list.map((category) => (
-          <div key={category.id} className={category.active ? "category-row" : "category-row category-row--hidden"}>
-            <span className="category-row__text">
-              <strong>{category.name}</strong>
-              <small>{category.system ? "Системная категория" : "Пользовательская категория"}</small>
-            </span>
-            {category.system && (
-              <span className="system-badge">
-                <CabinetIcon name="lock" />
-                Системная
-              </span>
-            )}
-            <label className="switch">
-              <input type="checkbox" checked={category.active} onChange={() => toggleCategory(category.id)} aria-label={`${category.name}: ${category.active ? "Активна" : "Скрыта"}`} />
-              <span className="switch__track"><span className="switch__thumb" /></span>
-              <em>{category.active ? "Активна" : "Скрыта"}</em>
-            </label>
-            {category.system ? (
-              <span className="category-lock" aria-label="Системную категорию нельзя удалить">
-                <CabinetIcon name="lock" />
-              </span>
-            ) : (
-              <button type="button" className="category-delete" aria-label={"Удалить " + category.name} onClick={() => removeCategory(category.id)}>
-                <CabinetIcon name="trash" />
-                <span>Удалить</span>
-              </button>
-            )}
+        {list.length === 0 ? (
+          <div className="category-list__empty">
+            <CabinetIcon name="info" />
+            <span>В этом разделе пока нет категорий</span>
           </div>
-        ))}
+        ) : list.map((category) => {
+          const operationType: OperationType = tab === "expenses" ? "expense" : tab === "income" ? "income" : "tax";
+          const operationCount = categoryOperationCounts.get(`${operationType}:${category.name}`) ?? 0;
+          const usageLabel = operationCount === 0
+            ? "Пока не используется"
+            : `Используется в ${formatOperationCount(operationCount)}`;
+
+          return (
+            <div key={category.id} className={category.active ? "category-row" : "category-row category-row--hidden"}>
+              <span className="category-row__text">
+                <strong>{category.name}</strong>
+                <small>{category.system ? "Системная категория" : "Пользовательская категория"} · {usageLabel}</small>
+              </span>
+              <span className={`category-row__availability${category.active ? "" : " category-row__availability--hidden"}`}>
+                <CabinetIcon name={category.active ? "check" : "info"} />
+                {category.active ? "Доступна в выборе" : "Скрыта и недоступна"}
+              </span>
+              {category.system && (
+                <span className="system-badge">
+                  <CabinetIcon name="lock" />
+                  Системная
+                </span>
+              )}
+              <label className="switch">
+                <input type="checkbox" checked={category.active} onChange={() => toggleCategory(category.id)} aria-label={`${category.name}: ${category.active ? "Активна" : "Скрыта"}`} />
+                <span className="switch__track"><span className="switch__thumb" /></span>
+                <em>{category.active ? "Активна" : "Скрыта"}</em>
+              </label>
+              {category.system ? (
+                <span className="category-lock" aria-label="Системную категорию нельзя удалить">
+                  <CabinetIcon name="lock" />
+                </span>
+              ) : (
+                <button type="button" className="category-delete" aria-label={"Удалить " + category.name} onClick={() => removeCategory(category.id)}>
+                  <CabinetIcon name="trash" />
+                  <span>Удалить</span>
+                </button>
+              )}
+            </div>
+          );
+        })}
       </div>
       <div className="directory-hint">
         <CabinetIcon name="info" />
@@ -2178,6 +2294,42 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
   const [selectedProjectNames, setSelectedProjectNames] = useState<string[]>([]);
 
   useEffect(() => {
+    if (!drawerOpen) return;
+
+    const root = document.documentElement;
+    const body = document.body;
+    const previousRootOverflow = root.style.overflow;
+    const previousRootScrollBehavior = root.style.scrollBehavior;
+    const previousBodyOverflow = body.style.overflow;
+    const previousBodyPosition = body.style.position;
+    const previousBodyTop = body.style.top;
+    const previousBodyLeft = body.style.left;
+    const previousBodyWidth = body.style.width;
+    const scrollX = window.scrollX;
+    const scrollY = window.scrollY;
+    const viewportWidth = root.clientWidth;
+    root.style.overflow = "hidden";
+    root.style.scrollBehavior = "auto";
+    body.style.overflow = "hidden";
+    body.style.position = "fixed";
+    body.style.top = `${-scrollY}px`;
+    body.style.left = `${-scrollX}px`;
+    body.style.width = `${viewportWidth}px`;
+
+    return () => {
+      root.style.overflow = previousRootOverflow;
+      root.style.scrollBehavior = "auto";
+      body.style.overflow = previousBodyOverflow;
+      body.style.position = previousBodyPosition;
+      body.style.top = previousBodyTop;
+      body.style.left = previousBodyLeft;
+      body.style.width = previousBodyWidth;
+      window.scrollTo(scrollX, scrollY);
+      root.style.scrollBehavior = previousRootScrollBehavior;
+    };
+  }, [drawerOpen]);
+
+  useEffect(() => {
     const available = new Set(projects.filter((project) => !project.archived).map((project) => project.name));
     setSelectedProjectNames((current) => {
       const next = current.filter((name) => available.has(name));
@@ -2221,6 +2373,32 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
     income: liveCategories.income.filter((c) => c.active).map((c) => c.name),
     tax: liveCategories.taxes.filter((c) => c.active).map((c) => c.name),
   };
+
+  const categoryOperationCounts = new Map<string, number>();
+  operations.forEach((operation) => {
+    const key = `${operation.type}:${operation.category}`;
+    categoryOperationCounts.set(key, (categoryOperationCounts.get(key) ?? 0) + 1);
+  });
+  const templateArticles = [
+    ...liveCategories.expenses.map((article) => ({
+      ...article,
+      id: `expense:${article.id}`,
+      kind: "Расходы",
+      operationCount: categoryOperationCounts.get(`expense:${article.name}`) ?? 0,
+    })),
+    ...liveCategories.income.map((article) => ({
+      ...article,
+      id: `income:${article.id}`,
+      kind: "Доходы",
+      operationCount: categoryOperationCounts.get(`income:${article.name}`) ?? 0,
+    })),
+    ...liveCategories.taxes.map((article) => ({
+      ...article,
+      id: `tax:${article.id}`,
+      kind: "Налоги",
+      operationCount: categoryOperationCounts.get(`tax:${article.name}`) ?? 0,
+    })),
+  ];
 
   const sectionTitles: Record<CabinetSection, [string, string]> = {
     dashboard: [`Добрый день, ${userName}`, "Вот что происходит с финансами вашего бизнеса"],
@@ -2328,8 +2506,8 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
             setOperations((current) => current.map((operation) => operation.project === previousName ? { ...operation, project: nextName } : operation));
             setSelectedProjectNames((current) => current.map((name) => name === previousName ? nextName : name));
           }} />}
-          {section === "templates" && <TemplatesContent />}
-          {section === "settings" && <SettingsContent categories={liveCategories} setCategories={setLiveCategories} operations={operations} />}
+          {section === "templates" && <TemplatesContent articles={templateArticles} />}
+          {section === "settings" && <SettingsContent categories={liveCategories} setCategories={setLiveCategories} operations={operations} categoryOperationCounts={categoryOperationCounts} />}
           {section === "statement" && (
             <BankStatementUpload
               projects={projects}

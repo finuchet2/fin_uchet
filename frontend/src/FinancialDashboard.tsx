@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { ArrowDownRight, ArrowUpRight, ChevronDown, ChevronRight, Percent } from "lucide-react";
 import CustomSelect from "./CustomSelect";
 import TruncatedValue from "./TruncatedValue";
+import ContextTooltip from "./ContextTooltip";
 import { currencyTruncationThreshold, formatThresholdCurrency } from "./currency";
 
 type OperationType = "income" | "expense" | "tax";
@@ -494,7 +495,10 @@ export default function FinancialDashboard({
     <>
       <section className="dashboard-filters dashboard-filters--report" aria-label="Фильтры отчёта">
         <div className="dashboard-filter">
-          <label className="dashboard-filter__label" htmlFor="dashboard-period-type">Период</label>
+          <span className="dashboard-filter__label">
+            <label htmlFor="dashboard-period-type">Период</label>
+            <ContextTooltip content="Выберите месяц, квартал или год для отчёта." placement="bottom" />
+          </span>
           <CustomSelect
             id="dashboard-period-type"
             className="dashboard-native-select"
@@ -526,7 +530,10 @@ export default function FinancialDashboard({
         </div>
 
         <div className="dashboard-filter dashboard-filter--project">
-          <span className="dashboard-filter__label">Проекты</span>
+          <span className="dashboard-filter__label">
+            Проекты
+            <ContextTooltip content="Отчёт можно ограничить одним или несколькими проектами." placement="bottom" />
+          </span>
           <div className="project-multi" ref={projectPickerRef}>
             <button
               type="button"
@@ -553,7 +560,10 @@ export default function FinancialDashboard({
         </div>
 
         <div className="dashboard-filter dashboard-filter--method">
-          <span className="dashboard-filter__label">Метод учёта</span>
+          <span className="dashboard-filter__label">
+            Метод учёта
+            <ContextTooltip content="Метод начисления учитывает операции в периоде по назначению. Кассовый метод учитывает фактическое поступление или списание денег." placement="bottom" />
+          </span>
           <div className="dashboard-segmented">
             <button type="button" className={accountingMethod === "pnl" ? "is-active" : ""} onClick={() => setAccountingMethod("pnl")}>Метод начисления</button>
             <button type="button" className={accountingMethod === "cashflow" ? "is-active" : ""} onClick={() => setAccountingMethod("cashflow")}>Кассовый метод</button>
@@ -561,7 +571,10 @@ export default function FinancialDashboard({
         </div>
 
         <div className="dashboard-filter dashboard-filter--view">
-          <span className="dashboard-filter__label">Вид отчёта</span>
+          <span className="dashboard-filter__label">
+            Вид отчёта
+            <ContextTooltip content="Показывайте отчёт в абсолютных суммах или в процентах." placement="bottom" />
+          </span>
           <div className="dashboard-segmented">
             <button type="button" className={reportView === "absolute" ? "is-active" : ""} onClick={() => setReportView("absolute")}>Суммы ₽</button>
             <button type="button" className={reportView === "percent" ? "is-active" : ""} onClick={() => setReportView("percent")}>Проценты %</button>
@@ -569,7 +582,10 @@ export default function FinancialDashboard({
         </div>
 
         <div className="dashboard-filter dashboard-filter--compare">
-          <span className="dashboard-filter__label">Сравнение</span>
+          <span className="dashboard-filter__label">
+            Сравнение
+            <ContextTooltip content="Сравните показатели с другим выбранным периодом." placement="bottom" />
+          </span>
           <label className="dashboard-compare-toggle">
             <input
               type="checkbox"
