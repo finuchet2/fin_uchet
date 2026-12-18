@@ -23,7 +23,7 @@ import ContextTooltip from "./ContextTooltip";
 import { currencyTruncationThreshold, formatThresholdCurrency } from "./currency";
 import { usePersistentState } from "./hooks/usePersistentState";
 import { apiRequest } from "./api/client";
-import type { LedgerOperationInput } from "./types/import";
+import { formatOperationCount, type LedgerOperationInput } from "./types/import";
 
 type Screen = "home" | "register" | "login" | "recover" | "new-password" | "app";
 
@@ -1976,10 +1976,11 @@ const initialLiveCategories: Record<CategoryTab, LiveCategory[]> = {
   ],
 };
 
-function SettingsContent({ categories, setCategories, operations }: {
+function SettingsContent({ categories, setCategories, operations, categoryOperationCounts }: {
   categories: Record<CategoryTab, LiveCategory[]>;
   setCategories: Dispatch<SetStateAction<Record<CategoryTab, LiveCategory[]>>>;
   operations: Operation[];
+  categoryOperationCounts: ReadonlyMap<string, number>;
 }) {
   const [tab, setTab] = useState<CategoryTab>("expenses");
   const [draft, setDraft] = useState("");
@@ -2057,35 +2058,52 @@ function SettingsContent({ categories, setCategories, operations }: {
         </div>
       )}
       <div className="category-list">
-        {list.map((category) => (
-          <div key={category.id} className={category.active ? "category-row" : "category-row category-row--hidden"}>
-            <span className="category-row__text">
-              <strong>{category.name}</strong>
-              <small>{category.system ? "Системная категория" : "Пользовательская категория"}</small>
-            </span>
-            {category.system && (
-              <span className="system-badge">
-                <CabinetIcon name="lock" />
-                Системная
-              </span>
-            )}
-            <label className="switch">
-              <input type="checkbox" checked={category.active} onChange={() => toggleCategory(category.id)} aria-label={`${category.name}: ${category.active ? "Активна" : "Скрыта"}`} />
-              <span className="switch__track"><span className="switch__thumb" /></span>
-              <em>{category.active ? "Активна" : "Скрыта"}</em>
-            </label>
-            {category.system ? (
-              <span className="category-lock" aria-label="Системную категорию нельзя удалить">
-                <CabinetIcon name="lock" />
-              </span>
-            ) : (
-              <button type="button" className="category-delete" aria-label={"Удалить " + category.name} onClick={() => removeCategory(category.id)}>
-                <CabinetIcon name="trash" />
-                <span>Удалить</span>
-              </button>
-            )}
+        {list.length === 0 ? (
+          <div className="category-list__empty">
+            <CabinetIcon name="info" />
+            <span>В этом разделе пока нет категорий</span>
           </div>
-        ))}
+        ) : list.map((category) => {
+          const operationType: OperationType = tab === "expenses" ? "expense" : tab === "income" ? "income" : "tax";
+          const operationCount = categoryOperationCounts.get(`${operationType}:${category.name}`) ?? 0;
+          const usageLabel = operationCount === 0
+            ? "Пока не используется"
+            : `Используется в ${formatOperationCount(operationCount)}`;
+
+          return (
+            <div key={category.id} className={category.active ? "category-row" : "category-row category-row--hidden"}>
+              <span className="category-row__text">
+                <strong>{category.name}</strong>
+                <small>{category.system ? "Системная категория" : "Пользовательская категория"} · {usageLabel}</small>
+              </span>
+              <span className={`category-row__availability${category.active ? "" : " category-row__availability--hidden"}`}>
+                <CabinetIcon name={category.active ? "check" : "info"} />
+                {category.active ? "Доступна в выборе" : "Скрыта и недоступна"}
+              </span>
+              {category.system && (
+                <span className="system-badge">
+                  <CabinetIcon name="lock" />
+                  Системная
+                </span>
+              )}
+              <label className="switch">
+                <input type="checkbox" checked={category.active} onChange={() => toggleCategory(category.id)} aria-label={`${category.name}: ${category.active ? "Активна" : "Скрыта"}`} />
+                <span className="switch__track"><span className="switch__thumb" /></span>
+                <em>{category.active ? "Активна" : "Скрыта"}</em>
+              </label>
+              {category.system ? (
+                <span className="category-lock" aria-label="Системную категорию нельзя удалить">
+                  <CabinetIcon name="lock" />
+                </span>
+              ) : (
+                <button type="button" className="category-delete" aria-label={"Удалить " + category.name} onClick={() => removeCategory(category.id)}>
+                  <CabinetIcon name="trash" />
+                  <span>Удалить</span>
+                </button>
+              )}
+            </div>
+          );
+        })}
       </div>
       <div className="directory-hint">
         <CabinetIcon name="info" />
@@ -2262,6 +2280,32 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
     tax: liveCategories.taxes.filter((c) => c.active).map((c) => c.name),
   };
 
+  const categoryOperationCounts = new Map<string, number>();
+  operations.forEach((operation) => {
+    const key = `${operation.type}:${operation.category}`;
+    categoryOperationCounts.set(key, (categoryOperationCounts.get(key) ?? 0) + 1);
+  });
+  const templateArticles = [
+    ...liveCategories.expenses.map((article) => ({
+      ...article,
+      id: `expense:${article.id}`,
+      kind: "Расходы",
+      operationCount: categoryOperationCounts.get(`expense:${article.name}`) ?? 0,
+    })),
+    ...liveCategories.income.map((article) => ({
+      ...article,
+      id: `income:${article.id}`,
+      kind: "Доходы",
+      operationCount: categoryOperationCounts.get(`income:${article.name}`) ?? 0,
+    })),
+    ...liveCategories.taxes.map((article) => ({
+      ...article,
+      id: `tax:${article.id}`,
+      kind: "Налоги",
+      operationCount: categoryOperationCounts.get(`tax:${article.name}`) ?? 0,
+    })),
+  ];
+
   const sectionTitles: Record<CabinetSection, [string, string]> = {
     dashboard: [`Добрый день, ${userName}`, "Вот что происходит с финансами вашего бизнеса"],
     operations: ["Операции", "Контролируйте каждое движение денег"],
@@ -2368,8 +2412,8 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
             setOperations((current) => current.map((operation) => operation.project === previousName ? { ...operation, project: nextName } : operation));
             setSelectedProjectNames((current) => current.map((name) => name === previousName ? nextName : name));
           }} />}
-          {section === "templates" && <TemplatesContent />}
-          {section === "settings" && <SettingsContent categories={liveCategories} setCategories={setLiveCategories} operations={operations} />}
+          {section === "templates" && <TemplatesContent articles={templateArticles} />}
+          {section === "settings" && <SettingsContent categories={liveCategories} setCategories={setLiveCategories} operations={operations} categoryOperationCounts={categoryOperationCounts} />}
           {section === "statement" && (
             <BankStatementUpload
               projects={projects}
