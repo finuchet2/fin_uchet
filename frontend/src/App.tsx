@@ -1185,6 +1185,21 @@ function DashboardContent({ projects, operations, periodType, selectedPeriod, on
 }
 
 type OperationFilter = "all" | OperationType;
+type OperationSortKey = "date" | "periodDate" | "category" | "project" | "comment" | "amount";
+type OperationSortDirection = "asc" | "desc";
+
+const operationSortLabels: Record<OperationSortKey, string> = {
+  date: "Дата факта",
+  periodDate: "Дата периода",
+  category: "Категория",
+  project: "Проект",
+  comment: "Комментарий",
+  amount: "Сумма",
+};
+
+function isOperationSortKey(value: string): value is OperationSortKey {
+  return Object.prototype.hasOwnProperty.call(operationSortLabels, value);
+}
 
 function OperationsContent({ operations, projects, onAdd, onDelete, onEdit, periodType, selectedPeriod }: {
   operations: Operation[];
@@ -1207,7 +1222,16 @@ function OperationsContent({ operations, projects, onAdd, onDelete, onEdit, peri
   const [selectedQuarter, setSelectedQuarter] = useState("1");
   const [rangeStart, setRangeStart] = useState("");
   const [rangeEnd, setRangeEnd] = useState("");
-  const [dateSortDirection, setDateSortDirection] = useState<"desc" | "asc">("desc");
+  const [sort, setSort] = useState<{ key: OperationSortKey; direction: OperationSortDirection }>({
+    key: "date",
+    direction: "desc",
+  });
+
+  const selectSortKey = (key: OperationSortKey) => {
+    setSort((current) => current.key === key
+      ? { ...current, direction: current.direction === "desc" ? "asc" : "desc" }
+      : { key, direction: "asc" });
+  };
 
   const matches = operations.map((operation, index) => ({ operation, index })).filter(({ operation: op }) => {
     if (filter !== "all" && op.type !== filter) return false;
@@ -1240,10 +1264,22 @@ function OperationsContent({ operations, projects, onAdd, onDelete, onEdit, peri
     }
     return true;
   }).sort((a, b) => {
-    const dateA = parseDateInput(a.operation.date)?.getTime() ?? 0;
-    const dateB = parseDateInput(b.operation.date)?.getTime() ?? 0;
-    const dateOrder = dateSortDirection === "desc" ? dateB - dateA : dateA - dateB;
-    return dateOrder || b.index - a.index;
+    const operationA = a.operation;
+    const operationB = b.operation;
+    let order: number;
+    if (sort.key === "date" || sort.key === "periodDate") {
+      const dateA = parseDateInput(operationA[sort.key])?.getTime() ?? 0;
+      const dateB = parseDateInput(operationB[sort.key])?.getTime() ?? 0;
+      order = dateA - dateB;
+    } else if (sort.key === "amount") {
+      order = operationA.amount - operationB.amount;
+    } else {
+      order = operationA[sort.key].localeCompare(operationB[sort.key], "ru", {
+        numeric: true,
+        sensitivity: "base",
+      });
+    }
+    return (sort.direction === "desc" ? -order : order) || b.index - a.index;
   });
 
   const counts: Record<OperationFilter, number> = {
@@ -1257,6 +1293,34 @@ function OperationsContent({ operations, projects, onAdd, onDelete, onEdit, peri
     setSelectedProjects((current) => current.includes(projectName)
       ? current.filter((name) => name !== projectName)
       : [...current, projectName]);
+  };
+
+  const renderSortHeader = (key: OperationSortKey, className = "") => {
+    const isActive = sort.key === key;
+    return (
+      <th
+        key={key}
+        scope="col"
+        className={`${className}${isActive ? " is-sorted" : ""}`}
+        aria-sort={isActive ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}
+      >
+        <button
+          type="button"
+          className="operations-sort-button"
+          aria-label={`Сортировать по столбцу «${operationSortLabels[key]}»${isActive ? `, сейчас ${sort.direction === "asc" ? "по возрастанию" : "по убыванию"}` : ""}`}
+          onClick={() => selectSortKey(key)}
+        >
+          <span>{operationSortLabels[key]}</span>
+          <svg className="operations-sort-icon" viewBox="0 0 14 14" aria-hidden="true">
+            {isActive
+              ? sort.direction === "asc"
+                ? <path d="M7 11V3m0 0L4 6m3-3 3 3" />
+                : <path d="M7 3v8m0 0 3-3m-3 3-3-3" />
+              : <path d="M5 6V2m0 0L3 4m2-2 2 2m4 2v4m0 0L9 8m2 2 2-2" />}
+          </svg>
+        </button>
+      </th>
+    );
   };
 
   return (
@@ -1347,6 +1411,40 @@ function OperationsContent({ operations, projects, onAdd, onDelete, onEdit, peri
         </div>
       ) : (
         <div className="operations-table-card">
+          <div className="operations-mobile-sort">
+            <label className="operations-mobile-sort__field">
+              <span>Сортировать по</span>
+              <select
+                aria-label="Сортировать операции по столбцу"
+                value={sort.key}
+                onChange={(event) => {
+                  if (isOperationSortKey(event.currentTarget.value)) {
+                    selectSortKey(event.currentTarget.value);
+                  }
+                }}
+              >
+                {Object.entries(operationSortLabels).map(([key, label]) => (
+                  <option key={key} value={key}>{label}</option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="operations-mobile-sort__direction"
+              aria-label={`Изменить направление сортировки на ${sort.direction === "asc" ? "по убыванию" : "по возрастанию"}`}
+              onClick={() => setSort((current) => ({
+                ...current,
+                direction: current.direction === "asc" ? "desc" : "asc",
+              }))}
+            >
+              <svg className="operations-sort-icon" viewBox="0 0 14 14" aria-hidden="true">
+                {sort.direction === "asc"
+                  ? <path d="M7 11V3m0 0L4 6m3-3 3 3" />
+                  : <path d="M7 3v8m0 0 3-3m-3 3-3-3" />}
+              </svg>
+              <span>{sort.direction === "asc" ? "По возрастанию" : "По убыванию"}</span>
+            </button>
+          </div>
           <div className="operations-table-scroll">
           <table className="operations-table" aria-label="Список операций" style={{ width: "100%", boxSizing: "border-box", tableLayout: "fixed", borderCollapse: "collapse" }}>
             <colgroup>
@@ -1360,16 +1458,12 @@ function OperationsContent({ operations, projects, onAdd, onDelete, onEdit, peri
             </colgroup>
             <thead>
               <tr className="operations-table__head">
-                <th scope="col" className="operations-table__date-head" aria-sort={dateSortDirection === "desc" ? "descending" : "ascending"}>
-                  <button type="button" className="operations-sort-button" aria-label="Сортировать по дате факта" onClick={() => setDateSortDirection((direction) => direction === "desc" ? "asc" : "desc")}>
-                    Дата факта
-                  </button>
-                </th>
-                <th scope="col" className="operations-table__date-head">Дата периода</th>
-                <th scope="col">Категория</th>
-                <th scope="col">Проект</th>
-                <th scope="col" className="operations-table__comment-head">Комментарий</th>
-                <th scope="col" className="operations-table__sum-head">Сумма</th>
+                {renderSortHeader("date", "operations-table__date-head")}
+                {renderSortHeader("periodDate", "operations-table__date-head")}
+                {renderSortHeader("category")}
+                {renderSortHeader("project")}
+                {renderSortHeader("comment", "operations-table__comment-head")}
+                {renderSortHeader("amount", "operations-table__sum-head")}
                 <th scope="col" className="operations-table__actions-head">ДЕЙСТВИЯ</th>
               </tr>
             </thead>
@@ -1380,10 +1474,10 @@ function OperationsContent({ operations, projects, onAdd, onDelete, onEdit, peri
                 matches.map(({ operation: op }) => (
                   <Fragment key={op.id}>
                     <tr className="operations-table__row">
-                      <td className="operations-table__date"><TruncatedValue value={op.date} className="operations-table__date-value" /></td>
-                      <td className="operations-table__date"><TruncatedValue value={op.periodDate} className="operations-table__date-value" /></td>
-                      <td className="operations-table__category"><TruncatedValue value={op.category} className="operations-table__category-value" /></td>
-                      <td className="operations-table__project">
+                      <td className={`operations-table__date${sort.key === "date" ? " is-sorted" : ""}`}><TruncatedValue value={op.date} className="operations-table__date-value" /></td>
+                      <td className={`operations-table__date${sort.key === "periodDate" ? " is-sorted" : ""}`}><TruncatedValue value={op.periodDate} className="operations-table__date-value" /></td>
+                      <td className={`operations-table__category${sort.key === "category" ? " is-sorted" : ""}`}><TruncatedValue value={op.category} className="operations-table__category-value" /></td>
+                      <td className={`operations-table__project${sort.key === "project" ? " is-sorted" : ""}`}>
                         <TruncatedValue value={op.project} className="project-badge" />
                         {op.paidByPersonalFunds && (
                           <span className="personal-funds-badge" title="Оплачено личными средствами (учитывается в P&L)">
@@ -1391,8 +1485,8 @@ function OperationsContent({ operations, projects, onAdd, onDelete, onEdit, peri
                           </span>
                         )}
                       </td>
-                      <td className="operations-table__comment"><TruncatedValue value={op.comment} className="operations-table__comment-value" /></td>
-                      <td className={`operations-table__sum operations-table__sum--${op.type === "income" ? "income" : "expense"}${Math.abs(op.amount) >= 1_000_000 ? " operations-table__sum--large" : ""}`}>
+                      <td className={`operations-table__comment${sort.key === "comment" ? " is-sorted" : ""}`}><TruncatedValue value={op.comment} className="operations-table__comment-value" /></td>
+                      <td className={`operations-table__sum${sort.key === "amount" ? " is-sorted" : ""} operations-table__sum--${op.type === "income" ? "income" : "expense"}${Math.abs(op.amount) >= 1_000_000 ? " operations-table__sum--large" : ""}`}>
                         <TruncatedValue value={formatAmount(op.amount)} tooltipValue={formatThresholdCurrency(op.amount, true).exact} className="operations-table__sum-value" showTooltip={Math.abs(op.amount) >= currencyTruncationThreshold} />
                       </td>
                       <td className="operations-table__actions">

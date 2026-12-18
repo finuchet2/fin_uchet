@@ -641,8 +641,17 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(47, 112, 183
 .operations-period-filter > input[type="number"] { width: 96px; cursor: text; }
 .operations-period-filter__range { display: flex; align-items: center; gap: 6px; color: #8192a3; }
 .operations-period-filter__range > input { min-width: 145px; cursor: text; }
-.operations-sort-button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 0; border: 0; color: inherit; background: transparent; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
-.operations-sort-button span { color: #526c83; font-size: 13px; }
+.operations-sort-button { display: inline-flex; width: 100%; min-height: 44px; align-items: center; justify-content: center; gap: 5px; padding: 5px 2px; border: 0; border-radius: 7px; color: inherit; background: transparent; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; transition: color .16s ease,background .16s ease; }
+.operations-sort-button:hover { color: #245C9C; background: #edf5fc; }
+.operations-sort-button:active { background: #e2effb; }
+.operations-sort-button:focus-visible { outline: 2px solid #6fa5d8; outline-offset: -2px; }
+.operations-sort-button span { color: inherit; font-size: 11px; }
+.operations-sort-icon { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.6; }
+.operations-table__head th.is-sorted { color: #245C9C; background-color: #edf5fc; }
+.operations-table__head th.is-sorted .operations-sort-icon { stroke-width: 2; }
+.operations-table td.is-sorted { background-color: #f5f9fe; }
+.operations-table__row:hover td.is-sorted { background-color: #edf5fc; }
+.operations-mobile-sort { display: none; }
 .operation-type-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .operation-type-tabs button { display: inline-flex; min-height: 40px; align-items: center; gap: 8px; padding: 0 16px; border: 1px solid #dbe6f2; border-radius: 999px; color: #5a7187; background: #fff; cursor: pointer; font: inherit; font-size: 13px; font-weight: 650; white-space: nowrap; transition: .16s ease; }
 .operation-type-tabs button:hover { border-color: #b9d2ea; color: #245C9C; }
@@ -658,7 +667,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(47, 112, 183
 .operations-table__head th { min-height: 48px; text-align: center; vertical-align: middle; }
 .operations-table__date-head,
 .operations-table__date { text-align: center; }
-.operations-table__date-head .operations-sort-button { width: 100%; justify-content: center; white-space: nowrap; }
+.operations-table__date-head .operations-sort-button { white-space: nowrap; }
 .operations-table__comment-head { text-align: center; white-space: nowrap; }
 .operations-table thead th { position: sticky; top: 0; z-index: 10; background-color: #F8FAFC; box-shadow: inset 0 -1px 0 #E5E7EB; }
 .operations-table__actions-head { text-align: center !important; }
@@ -1012,6 +1021,13 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(47, 112, 183
   .operation-type-tabs::-webkit-scrollbar { display: none; }
   .operation-type-tabs button { flex: none; }
   .operations-table-card { width: 100%; min-width: 0; overflow: hidden; }
+  .operations-mobile-sort { display: flex; align-items: flex-end; gap: 10px; padding: 12px 14px; border-bottom: 1px solid #e5e7eb; background: #f8fafc; }
+  .operations-mobile-sort__field { display: grid; min-width: 0; flex: 1; gap: 4px; color: #718294; font-size: 11px; font-weight: 650; }
+  .operations-mobile-sort__field select { width: 100%; min-width: 0; height: 40px; padding: 0 10px; border: 1px solid #dbe6f2; border-radius: 9px; color: #25384b; background: #fff; font: inherit; font-size: 13px; }
+  .operations-mobile-sort__field select:focus-visible,
+  .operations-mobile-sort__direction:focus-visible { outline: 2px solid #6fa5d8; outline-offset: 2px; }
+  .operations-mobile-sort__direction { display: inline-flex; min-height: 40px; flex: none; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; border: 1px solid #dbe6f2; border-radius: 9px; color: #245C9C; background: #fff; font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; }
+  .operations-mobile-sort__direction:active { background: #edf5fc; }
   .operations-table-scroll { max-height: none; overflow: visible; }
   .operations-table { width: 100%; min-width: 0; }
   .operations-table__head { display: none; }
