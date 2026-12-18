@@ -19,6 +19,7 @@ import BankStatementUpload from "./BankStatementUpload";
 import CustomSelect from "./CustomSelect";
 import TemplatesContent from "./TemplatesContent";
 import TruncatedValue from "./TruncatedValue";
+import ContextTooltip from "./ContextTooltip";
 import { currencyTruncationThreshold, formatThresholdCurrency } from "./currency";
 import { usePersistentState } from "./hooks/usePersistentState";
 import { apiRequest } from "./api/client";
@@ -1134,7 +1135,11 @@ function DateField({ label, value, onChange, hint, onInvalid, error, alignCalend
 
   return (
     <div className="drawer-field">
-      <label className="drawer-field__label" htmlFor={inputId}>{label} <span className="drawer-field__required" aria-hidden="true">*</span></label>
+      <label className="drawer-field__label" htmlFor={inputId}>
+        {label}
+        {hint && <ContextTooltip content={hint} placement="bottom" />}
+        <span className="drawer-field__required" aria-hidden="true">*</span>
+      </label>
       <div className="date-input" ref={containerRef}>
         <input
           id={inputId}
@@ -1159,7 +1164,6 @@ function DateField({ label, value, onChange, hint, onInvalid, error, alignCalend
       </div>
       {portalPicker && typeof document !== "undefined" ? createPortal(portalPicker, document.body) : null}
       {error && <p className="drawer-field__error">{error}</p>}
-      <p className="drawer-field__hint">{hint}</p>
     </div>
   );
 }
@@ -2176,6 +2180,42 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
   const [projects, setProjects] = usePersistentState<DirectoryProject[]>(STORAGE_KEYS.projects, [], isProjectList);
   const [liveCategories, setLiveCategories] = usePersistentState<Record<CategoryTab, LiveCategory[]>>(STORAGE_KEYS.categories, initialLiveCategories, isLiveCategories);
   const [selectedProjectNames, setSelectedProjectNames] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+
+    const root = document.documentElement;
+    const body = document.body;
+    const previousRootOverflow = root.style.overflow;
+    const previousRootScrollBehavior = root.style.scrollBehavior;
+    const previousBodyOverflow = body.style.overflow;
+    const previousBodyPosition = body.style.position;
+    const previousBodyTop = body.style.top;
+    const previousBodyLeft = body.style.left;
+    const previousBodyWidth = body.style.width;
+    const scrollX = window.scrollX;
+    const scrollY = window.scrollY;
+    const viewportWidth = root.clientWidth;
+    root.style.overflow = "hidden";
+    root.style.scrollBehavior = "auto";
+    body.style.overflow = "hidden";
+    body.style.position = "fixed";
+    body.style.top = `${-scrollY}px`;
+    body.style.left = `${-scrollX}px`;
+    body.style.width = `${viewportWidth}px`;
+
+    return () => {
+      root.style.overflow = previousRootOverflow;
+      root.style.scrollBehavior = "auto";
+      body.style.overflow = previousBodyOverflow;
+      body.style.position = previousBodyPosition;
+      body.style.top = previousBodyTop;
+      body.style.left = previousBodyLeft;
+      body.style.width = previousBodyWidth;
+      window.scrollTo(scrollX, scrollY);
+      root.style.scrollBehavior = previousRootScrollBehavior;
+    };
+  }, [drawerOpen]);
 
   useEffect(() => {
     const available = new Set(projects.filter((project) => !project.archived).map((project) => project.name));
