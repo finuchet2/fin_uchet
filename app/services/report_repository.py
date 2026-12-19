@@ -85,7 +85,6 @@ def get_report_from_db(
         .filter(
             Transaction.user_id == user_id,
             BusinessProject.user_id == user_id,
-            Category.is_active.is_(True),
             or_(
                 Category.user_id.is_(None),
                 Category.user_id == user_id,

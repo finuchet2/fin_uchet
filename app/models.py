@@ -16,14 +16,17 @@ NAMING_CONVENTION = {
 }
 Base = declarative_base(metadata=MetaData(naming_convention=NAMING_CONVENTION))
 
+
 class TransactionType(str, enum.Enum):
     INCOME = "INCOME"
     EXPENSE = "EXPENSE"
     TAX = "TAX"
 
+
 # Обратная совместимость для классификатора из ветки импорта.
 CategoryType = TransactionType
 transaction_type_enum = Enum(TransactionType, name="transaction_type")
+
 
 class User(Base):
     __tablename__ = "users"
@@ -40,6 +43,7 @@ class User(Base):
     password_hash = Column(String(255), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
+
 class BusinessProject(Base):
     __tablename__ = "business_projects"
     __table_args__ = (
@@ -55,6 +59,7 @@ class BusinessProject(Base):
     is_active = Column(Boolean, nullable=False, server_default=text("true"))
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
+
 class Category(Base):
     __tablename__ = "categories"
     __table_args__ = (
@@ -68,10 +73,13 @@ class Category(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     project_id = Column(Integer, ForeignKey("business_projects.id", ondelete="CASCADE"), nullable=True, index=True)
+    system_code = Column(String(64), unique=True, nullable=True, index=True)
     name = Column(String(48), nullable=False)
+    description = Column(String(255), nullable=True)
     type = Column(transaction_type_enum, nullable=False)
     is_system = Column(Boolean, nullable=False, server_default=text("false"))
     is_active = Column(Boolean, nullable=False, server_default=text("true"))
+
 
 class CategoryPreference(Base):
     """User-specific visibility settings for shared system categories."""
@@ -81,6 +89,53 @@ class CategoryPreference(Base):
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     category_id = Column(Integer, ForeignKey("categories.id", ondelete="CASCADE"), nullable=False, index=True)
     is_active = Column(Boolean, nullable=False, server_default=text("true"))
+
+
+class IndustryTemplate(Base):
+    """Отраслевой шаблон (справочник шаблонов, ссылающийся на системные статьи)."""
+    __tablename__ = "industry_templates"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    code = Column(String(64), unique=True, nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    short_description = Column(String(255), nullable=True)
+    application_area = Column(String(255), nullable=True)
+    is_active = Column(Boolean, nullable=False, server_default=text("true"))
+    template_categories = relationship(
+        "TemplateCategory",
+        back_populates="template",
+        cascade="all, delete-orphan",
+        order_by="TemplateCategory.sort_order",
+    )
+
+
+class TemplateCategory(Base):
+    """Связь отраслевого шаблона с системными статьями (many-to-many)."""
+    __tablename__ = "template_categories"
+    __table_args__ = (
+        UniqueConstraint("template_id", "category_id", name="uq_template_categories_template_category"),
+    )
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    template_id = Column(Integer, ForeignKey("industry_templates.id", ondelete="CASCADE"), nullable=False, index=True)
+    category_id = Column(Integer, ForeignKey("categories.id", ondelete="CASCADE"), nullable=False, index=True)
+    sort_order = Column(Integer, nullable=False, server_default=text("0"))
+    template = relationship("IndustryTemplate", back_populates="template_categories")
+    category = relationship("Category")
+
+
+class ProjectCategory(Base):
+    """Набор статей, подключённых к конкретному проекту пользователя."""
+    __tablename__ = "project_categories"
+    __table_args__ = (
+        UniqueConstraint("project_id", "category_id", name="uq_project_categories_project_category"),
+    )
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    project_id = Column(Integer, ForeignKey("business_projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    category_id = Column(Integer, ForeignKey("categories.id", ondelete="CASCADE"), nullable=False, index=True)
+    is_active = Column(Boolean, nullable=False, server_default=text("true"))
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    project = relationship("BusinessProject")
+    category = relationship("Category")
+
 
 class Transaction(Base):
     __tablename__ = "transactions"
@@ -105,6 +160,7 @@ class Transaction(Base):
     attachment_url = Column(String(500), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
+
 class PasswordResetToken(Base):
     __tablename__ = "password_reset_tokens"
     id = Column(Integer, primary_key=True, autoincrement=True)
@@ -113,6 +169,7 @@ class PasswordResetToken(Base):
     expires_at = Column(DateTime(timezone=True), nullable=False)
     used_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
 
 # Таблицы ниже — временная зона импорта. Они не заменяют transactions.
 class ImportBatch(Base):
@@ -127,6 +184,7 @@ class ImportBatch(Base):
     period_end = Column(Date, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     transactions = relationship("ImportedTransaction", back_populates="batch", cascade="all, delete-orphan")
+
 
 class ImportedTransaction(Base):
     __tablename__ = "imported_transactions"
@@ -153,6 +211,7 @@ class ImportedTransaction(Base):
     batch = relationship("ImportBatch", back_populates="transactions")
     suggestions = relationship("TransactionSuggestion", back_populates="imported_transaction", cascade="all, delete-orphan")
 
+
 class TransactionSuggestion(Base):
     __tablename__ = "transaction_suggestions"
     id = Column(Integer, primary_key=True, autoincrement=True)
@@ -166,6 +225,7 @@ class TransactionSuggestion(Base):
     user_decision = Column(String(50), nullable=True)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
     imported_transaction = relationship("ImportedTransaction", back_populates="suggestions")
+
 
 class TransactionRule(Base):
     __tablename__ = "transaction_rules"
