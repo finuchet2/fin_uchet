@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react"
-import { Check, Info, Pencil, Plus, Trash2, X } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
+import { Check, Info, Lock, Pencil, Plus, Trash2, X } from "lucide-react"
 import type {
   ProjectCategoryBuckets,
   ProjectCategoryItem,
@@ -44,6 +44,7 @@ export default function ProjectCategoriesModal({
     count: number
   } | null>(null)
   const [feedback, setFeedback] = useState<{ text: string; isError?: boolean } | null>(null)
+  const mouseDownOnBackdropRef = useRef(false)
 
   const list = categories[tab]
 
@@ -146,7 +147,14 @@ export default function ProjectCategoriesModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="project-categories-title"
-      onClick={onClose}
+      onMouseDown={(event) => {
+        mouseDownOnBackdropRef.current = event.target === event.currentTarget
+      }}
+      onClick={(event) => {
+        const shouldClose = mouseDownOnBackdropRef.current && event.target === event.currentTarget
+        mouseDownOnBackdropRef.current = false
+        if (shouldClose) onClose()
+      }}
     >
       <div
         className="directory-modal__card project-categories-modal"
@@ -267,8 +275,22 @@ export default function ProjectCategoriesModal({
                       <>
                         <span className="category-row__text">
                           <strong>{item.name}</strong>
-                          <small>{TAB_LABELS[tab].badge} • {templateName ? "Из шаблона / проектная" : "Проектная категория"}</small>
+                          <small>
+                            {TAB_LABELS[tab].badge} •{" "}
+                            {item.system
+                              ? "Системная статья"
+                              : templateName
+                                ? "Из шаблона / проектная"
+                                : "Проектная категория"}
+                            {item.description ? ` — ${item.description}` : ""}
+                          </small>
                         </span>
+                        {item.system && (
+                          <span className="system-badge">
+                            <Lock size={12} aria-hidden="true" />
+                            Системная
+                          </span>
+                        )}
                         <label className="switch">
                           <input
                             type="checkbox"
@@ -281,27 +303,38 @@ export default function ProjectCategoriesModal({
                           </span>
                           <em>{item.active ? "Активна" : "Скрыта"}</em>
                         </label>
-                        <button
-                          type="button"
-                          className="directory-btn directory-btn--ghost project-cat-action"
-                          aria-label={`Переименовать ${item.name}`}
-                          onClick={() => {
-                            setEditingId(item.id)
-                            setEditingValue(item.name)
-                          }}
-                        >
-                          <Pencil size={14} aria-hidden="true" />
-                          <span>Изменить</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="category-delete"
-                          aria-label={`Удалить ${item.name}`}
-                          onClick={() => void handleRequestDelete(item)}
-                        >
-                          <Trash2 size={14} aria-hidden="true" />
-                          <span>Удалить</span>
-                        </button>
+                        {item.system ? (
+                          <span
+                            className="category-lock"
+                            aria-label="Системную категорию нельзя изменить или удалить"
+                          >
+                            <Lock size={15} aria-hidden="true" />
+                          </span>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="directory-btn directory-btn--ghost project-cat-action"
+                              aria-label={`Переименовать ${item.name}`}
+                              onClick={() => {
+                                setEditingId(item.id)
+                                setEditingValue(item.name)
+                              }}
+                            >
+                              <Pencil size={14} aria-hidden="true" />
+                              <span>Изменить</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="category-delete"
+                              aria-label={`Удалить ${item.name}`}
+                              onClick={() => void handleRequestDelete(item)}
+                            >
+                              <Trash2 size={14} aria-hidden="true" />
+                              <span>Удалить</span>
+                            </button>
+                          </>
+                        )}
                       </>
                     )}
                   </div>

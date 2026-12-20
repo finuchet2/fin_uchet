@@ -15,9 +15,22 @@ import {
 import { createPortal } from "react-dom";
 import FinancialDashboard from "./FinancialDashboard";
 import BankStatementUpload from "./BankStatementUpload";
+import ApplyTemplateModal from "./ApplyTemplateModal";
+import ContextTooltip, { ACCOUNTING_TOOLTIPS } from "./ContextTooltip";
 import ProjectCreationModal from "./ProjectCreationModal";
 import ProjectCategoriesModal from "./ProjectCategoriesModal";
-import type { IndustryProjectTemplate, ProjectCategoryBuckets, ProjectCategoryTab } from "./types/templates";
+import { INDUSTRY_PROJECT_TEMPLATES } from "./data/projectTemplates";
+import {
+  buildResolvedSeeds,
+  mapApiTemplatesToUi,
+  previewTemplateLocally,
+} from "./services/templateMatcher";
+import type {
+  IndustryProjectTemplate,
+  ProjectCategoryBuckets,
+  ProjectCategoryTab,
+  TemplateResolution,
+} from "./types/templates";
 import CustomSelect from "./CustomSelect";
 import TruncatedValue from "./TruncatedValue";
 import { currencyTruncationThreshold, formatThresholdCurrency } from "./currency";
@@ -542,7 +555,7 @@ function Registration({ navigate }: { navigate: (screen: Screen) => void }) {
           <span />
           <p>{success ? "Аккаунт создан. Переходим в Bifintra…" : "После регистрации вы автоматически перейдёте на главный экран"}</p>
         </div>
-        <p className="function Loginauth-switch">
+        <p className="auth-switch">
           Уже есть аккаунт?{" "}
           <button type="button" onClick={() => navigate("login")}>Войти</button>
         </p>
@@ -801,7 +814,6 @@ type CabinetSection = "dashboard" | "operations" | "projects" | "settings" | "st
 type CabinetIconName =
   | CabinetSection
   | "plus"
-  | "bell"
   | "calendar"
   | "chevron"
   | "trend"
@@ -816,6 +828,7 @@ type CabinetIconName =
   | "edit"
   | "archive"
   | "restore"
+  | "logout"
   | "x"
   | "check";
 
@@ -848,12 +861,6 @@ function CabinetIcon({ name }: { name: CabinetIconName }) {
     ),
     statement: <path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" />,
     plus: <path d="M12 5v14M5 12h14" />,
-    bell: (
-      <>
-        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" />
-        <path d="M10 21h4" />
-      </>
-    ),
     calendar: (
       <>
         <rect x="3" y="5" width="18" height="16" rx="3" />
@@ -911,6 +918,13 @@ function CabinetIcon({ name }: { name: CabinetIconName }) {
     restore: (
       <>
         <path d="M4 10a8 8 0 1 1 2.3 6.3M4 10V4m0 6h6" />
+      </>
+    ),
+    logout: (
+      <>
+        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+        <path d="M16 17l5-5-5-5" />
+        <path d="M21 12H9" />
       </>
     ),
     x: <path d="M6 6l12 12M18 6 6 18" />,
@@ -1136,11 +1150,101 @@ function currentPeriodKey(type: ReportingPeriodType) {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 }
 
-function DateField({ label, value, onChange, hint, onInvalid, error, alignCalendarRight = false }: {
+function formatPeriodLabelRu(period: string, type: ReportingPeriodType): string {
+  const quarterNames = ["I квартал", "II квартал", "III квартал", "IV квартал"];
+  if (type === "year") return period;
+  if (type === "quarter") {
+    const [year, q] = period.split("-Q");
+    return `${quarterNames[Number(q) - 1] ?? q} ${year}`;
+  }
+  const [year, month] = period.split("-").map(Number);
+  if (!Number.isInteger(year) || !Number.isInteger(month)) return period;
+  const formatted = new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric" }).format(
+    new Date(year, month - 1, 1),
+  );
+  return formatted.charAt(0).toLocaleUpperCase("ru-RU") + formatted.slice(1);
+}
+
+function monthKeyFromUiDate(dateStr: string): string | null {
+  const parsed = parseDateInput(dateStr);
+  if (!parsed) return null;
+  return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, "0")}`;
+}
+
+type OperationsPeriodFilterState = {
+  periodFilter: OperationPeriodFilter;
+  globalPeriodType: ReportingPeriodType;
+  globalSelectedPeriod: string;
+  selectedMonth: string;
+  selectedYear: string;
+  selectedQuarter: string;
+  rangeStart: string;
+  rangeEnd: string;
+};
+
+function matchesOperationsPeriodFilter(opDateStr: string, state: OperationsPeriodFilterState): boolean {
+  const date = parseDateInput(opDateStr);
+  if (state.periodFilter === "all") return true;
+  if (!date) return false;
+  if (state.periodFilter === "global") {
+    const opPeriod =
+      state.globalPeriodType === "year"
+        ? String(date.getFullYear())
+        : state.globalPeriodType === "quarter"
+          ? `${date.getFullYear()}-Q${Math.floor(date.getMonth() / 3) + 1}`
+          : `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+    return opPeriod === state.globalSelectedPeriod;
+  }
+  if (state.periodFilter === "month") {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}` === state.selectedMonth;
+  }
+  if (state.periodFilter === "quarter") {
+    return (
+      date.getFullYear() === Number(state.selectedYear) &&
+      Math.floor(date.getMonth() / 3) + 1 === Number(state.selectedQuarter)
+    );
+  }
+  if (state.periodFilter === "year") {
+    return date.getFullYear() === Number(state.selectedYear);
+  }
+  if (state.periodFilter === "custom") {
+    const dateTime = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+    const start = state.rangeStart ? new Date(`${state.rangeStart}T00:00:00`).getTime() : null;
+    const end = state.rangeEnd ? new Date(`${state.rangeEnd}T23:59:59.999`).getTime() : null;
+    if (start !== null && dateTime < start) return false;
+    if (end !== null && dateTime > end) return false;
+  }
+  return true;
+}
+
+function describeOperationsPeriodFilter(state: OperationsPeriodFilterState): string {
+  if (state.periodFilter === "global") {
+    return formatPeriodLabelRu(state.globalSelectedPeriod, state.globalPeriodType);
+  }
+  if (state.periodFilter === "month") {
+    return formatPeriodLabelRu(state.selectedMonth, "month");
+  }
+  if (state.periodFilter === "quarter") {
+    return formatPeriodLabelRu(`${state.selectedYear}-Q${state.selectedQuarter}`, "quarter");
+  }
+  if (state.periodFilter === "year") {
+    return state.selectedYear;
+  }
+  if (state.periodFilter === "custom") {
+    if (state.rangeStart && state.rangeEnd) return `${state.rangeStart} — ${state.rangeEnd}`;
+    if (state.rangeStart) return `с ${state.rangeStart}`;
+    if (state.rangeEnd) return `по ${state.rangeEnd}`;
+    return "выбранный диапазон";
+  }
+  return "всё время";
+}
+
+function DateField({ label, value, onChange, hint, tooltip, onInvalid, error, alignCalendarRight = false }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   hint: string;
+  tooltip?: ReactNode;
   onInvalid: () => void;
   error: string;
   alignCalendarRight?: boolean;
@@ -1158,6 +1262,17 @@ function DateField({ label, value, onChange, hint, onInvalid, error, alignCalend
   const selectedDate = parseDateInput(value);
   const calendarDays = getCalendarDays(visibleMonth);
   const monthTitle = new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric" }).format(visibleMonth);
+
+  useEffect(() => {
+    const parsed = parseDateInput(value);
+    if (!parsed) return;
+    setVisibleMonth((current) =>
+      current.getFullYear() === parsed.getFullYear() && current.getMonth() === parsed.getMonth()
+        ? current
+        : new Date(parsed.getFullYear(), parsed.getMonth(), 1),
+    );
+  }, [value]);
+
   const openCalendar = () => {
     const date = parseDateInput(value) ?? new Date();
     setVisibleMonth(new Date(date.getFullYear(), date.getMonth(), 1));
@@ -1277,14 +1392,24 @@ function DateField({ label, value, onChange, hint, onInvalid, error, alignCalend
 
   return (
     <div className="drawer-field">
-      <label className="drawer-field__label" htmlFor={inputId}>{label} <span className="drawer-field__required" aria-hidden="true">*</span></label>
+      <div className="drawer-field__label-row">
+        <label className="drawer-field__label" htmlFor={inputId}>{label} <span className="drawer-field__required" aria-hidden="true">*</span></label>
+        {tooltip && <ContextTooltip content={tooltip} label={`Подсказка: ${label}`} placement="top" />}
+      </div>
       <div className="date-input" ref={containerRef}>
         <input
           id={inputId}
           type="text"
           inputMode="numeric"
           value={value}
-          onChange={(event) => onChange(formatDateInput(event.target.value))}
+          onChange={(event) => {
+            const formatted = formatDateInput(event.target.value);
+            onChange(formatted);
+            const parsed = parseDateInput(formatted);
+            if (parsed) {
+              setVisibleMonth(new Date(parsed.getFullYear(), parsed.getMonth(), 1));
+            }
+          }}
           onBlur={() => { if (value && !isValidDateInput(value)) onInvalid(); }}
           onClick={openCalendar}
           onKeyDown={(event) => { if (event.key === "ArrowDown") setIsOpen(true); }}
@@ -1325,7 +1450,27 @@ function DashboardContent({ projects, operations, periodType, selectedPeriod, on
 
 type OperationFilter = "all" | OperationType;
 
-function OperationsContent({ operations, projects, onAdd, onDelete, onEdit, periodType, selectedPeriod }: {
+function OperationsContent({
+  operations,
+  projects,
+  onAdd,
+  onDelete,
+  onEdit,
+  periodType,
+  selectedPeriod,
+  periodFilter,
+  onPeriodFilterChange,
+  selectedMonth,
+  onSelectedMonthChange,
+  selectedYear,
+  onSelectedYearChange,
+  selectedQuarter,
+  onSelectedQuarterChange,
+  rangeStart,
+  onRangeStartChange,
+  rangeEnd,
+  onRangeEndChange,
+}: {
   operations: Operation[];
   projects: DirectoryProject[];
   onAdd: () => void;
@@ -1333,63 +1478,67 @@ function OperationsContent({ operations, projects, onAdd, onDelete, onEdit, peri
   onEdit: (operation: Operation) => void;
   periodType: ReportingPeriodType;
   selectedPeriod: string;
+  periodFilter: OperationPeriodFilter;
+  onPeriodFilterChange: (value: OperationPeriodFilter) => void;
+  selectedMonth: string;
+  onSelectedMonthChange: (value: string) => void;
+  selectedYear: string;
+  onSelectedYearChange: (value: string) => void;
+  selectedQuarter: string;
+  onSelectedQuarterChange: (value: string) => void;
+  rangeStart: string;
+  onRangeStartChange: (value: string) => void;
+  rangeEnd: string;
+  onRangeEndChange: (value: string) => void;
 }) {
   const [query, setQuery] = useState("");
   const [selectedProjects, setSelectedProjects] = useState<string[]>([]);
   const [filter, setFilter] = useState<OperationFilter>("all");
-  const [periodFilter, setPeriodFilter] = useState<OperationPeriodFilter>("global");
-  const [selectedMonth, setSelectedMonth] = useState(() => {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-  });
-  const [selectedYear, setSelectedYear] = useState(String(new Date().getFullYear()));
-  const [selectedQuarter, setSelectedQuarter] = useState("1");
-  const [rangeStart, setRangeStart] = useState("");
-  const [rangeEnd, setRangeEnd] = useState("");
   const [dateSortDirection, setDateSortDirection] = useState<"desc" | "asc">("desc");
 
-  const matches = operations.map((operation, index) => ({ operation, index })).filter(({ operation: op }) => {
-    if (filter !== "all" && op.type !== filter) return false;
-    if (selectedProjects.length > 0 && !selectedProjects.includes(op.project)) return false;
-    if (query.trim()) {
-      const q = query.trim().toLowerCase();
-      if (!op.comment.toLowerCase().includes(q) && !op.category.toLowerCase().includes(q) && !op.project.toLowerCase().includes(q)) return false;
-    }
-    const date = parseDateInput(op.date);
-    if (periodFilter !== "all" && !date) return false;
-    if (periodFilter === "global" && date) {
-      const operationPeriod = periodType === "year"
-        ? String(date.getFullYear())
-        : periodType === "quarter"
-          ? `${date.getFullYear()}-Q${Math.floor(date.getMonth() / 3) + 1}`
-          : `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-      if (operationPeriod !== selectedPeriod) return false;
-    }
-    if (periodFilter === "month" && date
-      && `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}` !== selectedMonth) return false;
-    if (periodFilter === "quarter" && date
-      && (date.getFullYear() !== Number(selectedYear) || Math.floor(date.getMonth() / 3) + 1 !== Number(selectedQuarter))) return false;
-    if (periodFilter === "year" && date && date.getFullYear() !== Number(selectedYear)) return false;
-    if (periodFilter === "custom" && date) {
-      const dateTime = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-      const start = rangeStart ? new Date(`${rangeStart}T00:00:00`).getTime() : null;
-      const end = rangeEnd ? new Date(`${rangeEnd}T23:59:59.999`).getTime() : null;
-      if (start !== null && dateTime < start) return false;
-      if (end !== null && dateTime > end) return false;
-    }
-    return true;
-  }).sort((a, b) => {
-    const dateA = parseDateInput(a.operation.date)?.getTime() ?? 0;
-    const dateB = parseDateInput(b.operation.date)?.getTime() ?? 0;
-    const dateOrder = dateSortDirection === "desc" ? dateB - dateA : dateA - dateB;
-    return dateOrder || b.index - a.index;
-  });
+  const globalPeriodLabel = formatPeriodLabelRu(selectedPeriod, periodType);
+  const periodState: OperationsPeriodFilterState = {
+    periodFilter,
+    globalPeriodType: periodType,
+    globalSelectedPeriod: selectedPeriod,
+    selectedMonth,
+    selectedYear,
+    selectedQuarter,
+    rangeStart,
+    rangeEnd,
+  };
+
+  const baseFiltered = operations
+    .map((operation, index) => ({ operation, index }))
+    .filter(({ operation: op }) => {
+      if (selectedProjects.length > 0 && !selectedProjects.includes(op.project)) return false;
+      if (query.trim()) {
+        const q = query.trim().toLowerCase();
+        if (
+          !op.comment.toLowerCase().includes(q) &&
+          !op.category.toLowerCase().includes(q) &&
+          !op.project.toLowerCase().includes(q)
+        ) {
+          return false;
+        }
+      }
+      return matchesOperationsPeriodFilter(op.date, periodState);
+    });
+
+  const matches = baseFiltered
+    .filter(({ operation: op }) => filter === "all" || op.type === filter)
+    .sort((a, b) => {
+      const dateA = parseDateInput(a.operation.date)?.getTime() ?? 0;
+      const dateB = parseDateInput(b.operation.date)?.getTime() ?? 0;
+      const dateOrder = dateSortDirection === "desc" ? dateB - dateA : dateA - dateB;
+      return dateOrder || b.index - a.index;
+    });
 
   const counts: Record<OperationFilter, number> = {
-    all: operations.length,
-    income: operations.filter((o) => o.type === "income").length,
-    expense: operations.filter((o) => o.type === "expense").length,
-    tax: operations.filter((o) => o.type === "tax").length,
+    all: baseFiltered.length,
+    income: baseFiltered.filter(({ operation: o }) => o.type === "income").length,
+    expense: baseFiltered.filter(({ operation: o }) => o.type === "expense").length,
+    tax: baseFiltered.filter(({ operation: o }) => o.type === "tax").length,
   };
 
   const toggleProject = (projectName: string) => {
@@ -1423,25 +1572,25 @@ function OperationsContent({ operations, projects, onAdd, onDelete, onEdit, peri
             <CustomSelect
               ariaLabel="Период фильтрации"
               value={periodFilter}
-              onChange={(value) => setPeriodFilter(value as OperationPeriodFilter)}
+              onChange={(value) => onPeriodFilterChange(value as OperationPeriodFilter)}
               options={[
-                { value: "global", label: "Период кабинета" },
-                { value: "all", label: "Все даты" },
+                { value: "global", label: `Период кабинета (${globalPeriodLabel})` },
+                { value: "all", label: "За всё время" },
                 { value: "month", label: "Месяц" },
                 { value: "quarter", label: "Квартал" },
                 { value: "year", label: "Год" },
                 { value: "custom", label: "Произвольный диапазон" },
               ]}
             />
-            {periodFilter === "month" && <input aria-label="Месяц" type="month" value={selectedMonth} onChange={(event) => setSelectedMonth(event.target.value)} />}
+            {periodFilter === "month" && <input aria-label="Месяц" type="month" value={selectedMonth} onChange={(event) => onSelectedMonthChange(event.target.value)} />}
             {(periodFilter === "quarter" || periodFilter === "year") && (
-              <input aria-label="Год" type="number" min="1000" max="9999" value={selectedYear} onChange={(event) => setSelectedYear(event.target.value)} />
+              <input aria-label="Год" type="number" min="1000" max="9999" value={selectedYear} onChange={(event) => onSelectedYearChange(event.target.value)} />
             )}
             {periodFilter === "quarter" && (
               <CustomSelect
                 ariaLabel="Квартал"
                 value={selectedQuarter}
-                onChange={setSelectedQuarter}
+                onChange={onSelectedQuarterChange}
                 options={[
                   { value: "1", label: "I квартал" },
                   { value: "2", label: "II квартал" },
@@ -1452,9 +1601,9 @@ function OperationsContent({ operations, projects, onAdd, onDelete, onEdit, peri
             )}
             {periodFilter === "custom" && (
               <div className="operations-period-filter__range">
-                <input aria-label="Начало периода" type="date" value={rangeStart} onChange={(event) => setRangeStart(event.target.value)} />
+                <input aria-label="Начало периода" type="date" value={rangeStart} onChange={(event) => onRangeStartChange(event.target.value)} />
                 <span>—</span>
-                <input aria-label="Конец периода" type="date" value={rangeEnd} onChange={(event) => setRangeEnd(event.target.value)} />
+                <input aria-label="Конец периода" type="date" value={rangeEnd} onChange={(event) => onRangeEndChange(event.target.value)} />
               </div>
             )}
           </div>
@@ -1620,13 +1769,15 @@ function OperationDrawer({ operation, projects, categories, apiCategories, onClo
   const [newProjectDescription, setNewProjectDescription] = useState("");
   const [newProjectError, setNewProjectError] = useState("");
   const [saving, setSaving] = useState(false);
+  const overlayMouseDownRef = useRef(false);
+  const inlineModalMouseDownRef = useRef(false);
 
   const selectedProjectId = Number(activeProjects.find((item) => item.name === project)?.id ?? 0);
   const scopedCategoryNames = apiCategories
     .filter((item) => item.is_active && item.type === (type === "income" ? "INCOME" : type === "tax" ? "TAX" : "EXPENSE")
       && (item.project_id === selectedProjectId || item.project_id == null))
     .map((item) => item.name);
-  const availableCategoryNames = scopedCategoryNames;
+  const availableCategoryNames = Array.from(new Set(scopedCategoryNames));
   const typeCategories = operation?.type === type && !availableCategoryNames.includes(operation.category)
     ? [operation.category, ...availableCategoryNames]
     : availableCategoryNames;
@@ -1707,7 +1858,20 @@ function OperationDrawer({ operation, projects, categories, apiCategories, onClo
   };
 
   return (
-    <div className="drawer-overlay" role="dialog" aria-modal="true" aria-label={operation ? "Редактирование операции" : "Новая операция"} onClick={onClose}>
+    <div
+      className="drawer-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={operation ? "Редактирование операции" : "Новая операция"}
+      onMouseDown={(event) => {
+        overlayMouseDownRef.current = event.target === event.currentTarget;
+      }}
+      onClick={(event) => {
+        const shouldClose = overlayMouseDownRef.current && event.target === event.currentTarget;
+        overlayMouseDownRef.current = false;
+        if (shouldClose) onClose();
+      }}
+    >
       <div className="drawer" onClick={(e) => e.stopPropagation()}>
         <div className="drawer__head">
           <div>
@@ -1745,6 +1909,14 @@ function OperationDrawer({ operation, projects, categories, apiCategories, onClo
             {fieldErrors.amount && <p className="drawer-field__error">{fieldErrors.amount}</p>}
           </div>
 
+          <div className="drawer-dates-header">
+            <span>Даты операции</span>
+            <ContextTooltip
+              content={ACCOUNTING_TOOLTIPS.operationDatesOverview}
+              label="Подсказка: как правильно указать даты"
+              placement="top"
+            />
+          </div>
           <div className="drawer-dates">
             <DateField label="Дата факта" value={factDate} onChange={(value) => {
               setFactDate(value);
@@ -1755,13 +1927,13 @@ function OperationDrawer({ operation, projects, categories, apiCategories, onClo
                 setFieldErrors((current) => ({ ...current, factDate: "" }));
               }
               setError("");
-            }} onInvalid={() => setFieldErrors((current) => ({ ...current, factDate: "Введите реальную дату в формате ДД.ММ.ГГГГ" }))} error={fieldErrors.factDate} hint="Реальное движение денег (для Cash Flow)" />
-            <DateField label="Дата периода" value={periodDate} onChange={(value) => {
+            }} onInvalid={() => setFieldErrors((current) => ({ ...current, factDate: "Введите реальную дату в формате ДД.ММ.ГГГГ" }))} error={fieldErrors.factDate} hint="Реальное движение денег (для Cash Flow)" tooltip={ACCOUNTING_TOOLTIPS.factDate} />
+            <DateField label="Дата начисления" value={periodDate} onChange={(value) => {
               setPeriodDate(value);
               setPeriodDateManuallyEdited(true);
               setFieldErrors((current) => ({ ...current, periodDate: "" }));
               setError("");
-            }} onInvalid={() => setFieldErrors((current) => ({ ...current, periodDate: "Введите реальную дату в формате ДД.ММ.ГГГГ" }))} error={fieldErrors.periodDate} hint="Период начисления (для отчёта P&L)" alignCalendarRight />
+            }} onInvalid={() => setFieldErrors((current) => ({ ...current, periodDate: "Введите реальную дату в формате ДД.ММ.ГГГГ" }))} error={fieldErrors.periodDate} hint="Период начисления (для отчёта P&L)" tooltip={ACCOUNTING_TOOLTIPS.accrualDate} alignCalendarRight />
           </div>
 
           <div className="drawer-field">
@@ -1819,8 +1991,21 @@ function OperationDrawer({ operation, projects, categories, apiCategories, onClo
         </div>
 
         {projectModalOpen && (
-          <div className="directory-modal directory-modal--inline" role="dialog" aria-modal="true" aria-label="Создать проект">
-            <div className="directory-modal__card">
+          <div
+            className="directory-modal directory-modal--inline"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Создать проект"
+            onMouseDown={(event) => {
+              inlineModalMouseDownRef.current = event.target === event.currentTarget;
+            }}
+            onClick={(event) => {
+              const shouldClose = inlineModalMouseDownRef.current && event.target === event.currentTarget;
+              inlineModalMouseDownRef.current = false;
+              if (shouldClose) setProjectModalOpen(false);
+            }}
+          >
+            <div className="directory-modal__card" onClick={(event) => event.stopPropagation()}>
               <div className="directory-modal__head">
                 <h3>Новый проект</h3>
                 <button type="button" className="icon-button" aria-label="Закрыть" onClick={() => setProjectModalOpen(false)}>
@@ -1858,12 +2043,26 @@ type DirectoryProject = {
 
 const projectColors = ["#2563EB", "#10B981", "#8B5CF6", "#F59E0B", "#EC4899", "#06B6D4", "#6366F1"];
 
-function ProjectsContent({ projects, onCreateProject, onUpdateProject, onSetProjectActive, onDeleteProject, onProjectRenamed, operations, onFinanceDataChanged }: {
+function ProjectsContent({
+  projects,
+  templates,
+  apiCategories,
+  onCreateProject,
+  onUpdateProject,
+  onSetProjectActive,
+  onDeleteProject,
+  onProjectRenamed,
+  operations,
+  onFinanceDataChanged,
+}: {
   projects: DirectoryProject[];
+  templates: IndustryProjectTemplate[];
+  apiCategories: ApiCategory[];
   onCreateProject: (
     name: string,
     description: string,
     template?: IndustryProjectTemplate | null,
+    resolutions?: Record<string, TemplateResolution>,
   ) => Promise<DirectoryProject>;
   onUpdateProject: (id: string, name: string, description: string) => Promise<void>;
   onSetProjectActive: (id: string, active: boolean) => Promise<void>;
@@ -1879,14 +2078,26 @@ function ProjectsContent({ projects, onCreateProject, onUpdateProject, onSetProj
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [categoriesProject, setCategoriesProject] = useState<{ project: DirectoryProject; categories: ProjectCategoryBuckets } | null>(null);
+  const [templateProject, setTemplateProject] = useState<DirectoryProject | null>(null);
   const [categoryBusy, setCategoryBusy] = useState(false);
+  const editModalMouseDownRef = useRef(false);
   const loadProjectCategories = async (project: DirectoryProject) => {
     const rows = await financeApi.getCategories(Number(project.id), true);
-    const scoped = rows.filter((item) => item.project_id === Number(project.id));
+    const scoped = rows.filter(
+      (item) => item.project_id === Number(project.id) || item.is_system,
+    );
     const buckets: ProjectCategoryBuckets = { expenses: [], income: [], taxes: [] };
     for (const item of scoped) {
       const key = item.type === "INCOME" ? "income" : item.type === "TAX" ? "taxes" : "expenses";
-      buckets[key].push({ id: String(item.id), name: item.name, type: item.type, system: item.is_system, active: item.is_active });
+      buckets[key].push({
+        id: String(item.id),
+        systemCode: item.system_code ?? null,
+        name: item.name,
+        description: item.description ?? null,
+        type: item.type,
+        system: item.is_system,
+        active: item.is_active,
+      });
     }
     setCategoriesProject({ project, categories: buckets });
   };
@@ -2018,6 +2229,10 @@ function ProjectsContent({ projects, onCreateProject, onUpdateProject, onSetProj
                         <CabinetIcon name="settings" />
                         <span>Категории</span>
                       </button>
+                      <button type="button" className="directory-btn directory-btn--ghost" onClick={() => setTemplateProject(project)}>
+                        <CabinetIcon name="plus" />
+                        <span>Шаблон</span>
+                      </button>
                       <button type="button" className="directory-btn directory-btn--ghost" onClick={() => openEdit(project)}>
                         <CabinetIcon name="edit" />
                         <span>Редактировать</span>
@@ -2090,9 +2305,34 @@ function ProjectsContent({ projects, onCreateProject, onUpdateProject, onSetProj
           }}
         />
       )}
+      {templateProject && (
+        <ApplyTemplateModal
+          projectId={Number(templateProject.id)}
+          projectName={templateProject.name}
+          templates={templates}
+          existingCategories={apiCategories}
+          onClose={() => setTemplateProject(null)}
+          onApplied={async (summaryText) => {
+            await onFinanceDataChanged();
+            flash(summaryText);
+          }}
+        />
+      )}
       {formOpen && editingId && (
-        <div className="directory-modal" role="dialog" aria-modal="true">
-          <div className="directory-modal__card">
+        <div
+          className="directory-modal"
+          role="dialog"
+          aria-modal="true"
+          onMouseDown={(event) => {
+            editModalMouseDownRef.current = event.target === event.currentTarget;
+          }}
+          onClick={(event) => {
+            const shouldClose = editModalMouseDownRef.current && event.target === event.currentTarget;
+            editModalMouseDownRef.current = false;
+            if (shouldClose) setFormOpen(false);
+          }}
+        >
+          <div className="directory-modal__card" onClick={(event) => event.stopPropagation()}>
             <div className="directory-modal__head">
               <h3>{editingId ? "Редактировать проект" : "Новый проект"}</h3>
               <button type="button" className="icon-button" aria-label="Закрыть" onClick={() => setFormOpen(false)}>
@@ -2116,9 +2356,11 @@ function ProjectsContent({ projects, onCreateProject, onUpdateProject, onSetProj
       {formOpen && !editingId && (
         <ProjectCreationModal
           existingProjectNames={projects.map((item) => item.name)}
+          templates={templates}
+          existingCategories={apiCategories}
           onClose={() => setFormOpen(false)}
-          onConfirm={async ({ name: projectName, description: projectDescription, template }) => {
-            await onCreateProject(projectName, projectDescription, template);
+          onConfirm={async ({ name: projectName, description: projectDescription, template, resolutions }) => {
+            await onCreateProject(projectName, projectDescription, template, resolutions);
             setFormOpen(false);
             flash(`Проект «${projectName}» создан`);
           }}
@@ -2130,6 +2372,7 @@ function ProjectsContent({ projects, onCreateProject, onUpdateProject, onSetProj
 type LiveCategory = {
   id: string;
   name: string;
+  description?: string | null;
   system: boolean;
   active: boolean;
 };
@@ -2156,22 +2399,40 @@ const initialLiveCategories: Record<CategoryTab, LiveCategory[]> = {
   ],
 };
 
-function SettingsContent({ categories, operations, onAddCategory, onToggleCategory, onDeleteCategory }: {
+function SettingsContent({
+  categories,
+  operations,
+  onAddCategory,
+  onRenameCategory,
+  onToggleCategory,
+  onDeleteCategory,
+  onMergeCategories,
+  onLogout,
+}: {
   categories: Record<CategoryTab, LiveCategory[]>;
   operations: Operation[];
   onAddCategory: (name: string, type: ApiTransactionType) => Promise<void>;
+  onRenameCategory: (id: number, name: string) => Promise<void>;
   onToggleCategory: (id: number, active: boolean) => Promise<void>;
   onDeleteCategory: (id: number) => Promise<void>;
+  onMergeCategories: (sourceId: number, targetId: number) => Promise<void>;
+  onLogout: () => void;
 }) {
   const [tab, setTab] = useState<CategoryTab>("expenses");
   const [draft, setDraft] = useState("");
   const [message, setMessage] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingValue, setEditingValue] = useState("");
   const [pendingRemoval, setPendingRemoval] = useState<{ category: LiveCategory; count: number } | null>(null);
+  const [mergingSource, setMergingSource] = useState<LiveCategory | null>(null);
+  const [mergeTargetId, setMergeTargetId] = useState("");
   const [savingCategory, setSavingCategory] = useState(false);
+  const deleteModalMouseDownRef = useRef(false);
+  const mergeModalMouseDownRef = useRef(false);
   const list = categories[tab];
   const showMessage = (text: string) => {
     setMessage(text);
-    window.setTimeout(() => setMessage(""), 3000);
+    window.setTimeout(() => setMessage(""), 3200);
   };
 
   const addCategory = async () => {
@@ -2192,6 +2453,30 @@ function SettingsContent({ categories, operations, onAddCategory, onToggleCatego
       showMessage("Категория «" + clean + "» добавлена");
     } catch (cause) {
       showMessage(cause instanceof Error ? cause.message : "Не удалось сохранить категорию");
+    } finally {
+      setSavingCategory(false);
+    }
+  };
+  const saveRename = async (category: LiveCategory) => {
+    const clean = editingValue.trim();
+    if (clean.length < 2) {
+      showMessage("Введите название от 2 символов");
+      return;
+    }
+    if (list.some((item) => item.id !== category.id && item.name.toLowerCase() === clean.toLowerCase())) {
+      showMessage("Такая категория уже есть");
+      return;
+    }
+    setSavingCategory(true);
+    try {
+      if (category.name !== clean) {
+        await onRenameCategory(Number(category.id), clean);
+      }
+      setEditingId(null);
+      setEditingValue("");
+      showMessage("Категория переименована в «" + clean + "»");
+    } catch (cause) {
+      showMessage(cause instanceof Error ? cause.message : "Не удалось переименовать категорию");
     } finally {
       setSavingCategory(false);
     }
@@ -2240,9 +2525,9 @@ function SettingsContent({ categories, operations, onAddCategory, onToggleCatego
         </div>
       </div>
       <div className="directory-tabs" role="tablist" aria-label="Категории">
-        <button type="button" role="tab" aria-selected={tab === "expenses"} className={tab === "expenses" ? "is-active" : ""} onClick={() => setTab("expenses")}>Расходы<i>{categories.expenses.length}</i></button>
-        <button type="button" role="tab" aria-selected={tab === "income"} className={tab === "income" ? "is-active" : ""} onClick={() => setTab("income")}>Доходы<i>{categories.income.length}</i></button>
-        <button type="button" role="tab" aria-selected={tab === "taxes"} className={tab === "taxes" ? "is-active" : ""} onClick={() => setTab("taxes")}>Налоги<i>{categories.taxes.length}</i></button>
+        <button type="button" role="tab" aria-selected={tab === "expenses"} className={tab === "expenses" ? "is-active" : ""} onClick={() => { setTab("expenses"); setEditingId(null); }}>Расходы<i>{categories.expenses.length}</i></button>
+        <button type="button" role="tab" aria-selected={tab === "income"} className={tab === "income" ? "is-active" : ""} onClick={() => { setTab("income"); setEditingId(null); }}>Доходы<i>{categories.income.length}</i></button>
+        <button type="button" role="tab" aria-selected={tab === "taxes"} className={tab === "taxes" ? "is-active" : ""} onClick={() => { setTab("taxes"); setEditingId(null); }}>Налоги<i>{categories.taxes.length}</i></button>
       </div>
       <div className="directory-add">
         <input value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Название новой категории" aria-label="Название новой категории" maxLength={48} onKeyDown={(e) => { if (e.key === "Enter") addCategory(); }} />
@@ -2258,42 +2543,120 @@ function SettingsContent({ categories, operations, onAddCategory, onToggleCatego
         </div>
       )}
       <div className="category-list">
-        {list.map((category) => (
-          <div key={category.id} className={category.active ? "category-row" : "category-row category-row--hidden"}>
-            <span className="category-row__text">
-              <strong>{category.name}</strong>
-              <small>{category.system ? "Системная категория" : "Пользовательская категория"}</small>
-            </span>
-            {category.system && (
-              <span className="system-badge">
-                <CabinetIcon name="lock" />
-                Системная
-              </span>
-            )}
-            <label className="switch">
-              <input type="checkbox" checked={category.active} disabled={savingCategory} onChange={(event) => void toggleCategory(category.id, event.target.checked)} aria-label={`${category.name}: ${category.active ? "Активна" : "Скрыта"}`} />
-              <span className="switch__track"><span className="switch__thumb" /></span>
-              <em>{category.active ? "Активна" : "Скрыта"}</em>
-            </label>
-            {category.system ? (
-              <span className="category-lock" aria-label="Системную категорию нельзя удалить">
-                <CabinetIcon name="lock" />
-              </span>
-            ) : (
-              <button type="button" className="category-delete" aria-label={"Удалить " + category.name} onClick={() => removeCategory(category.id)}>
-                <CabinetIcon name="trash" />
-                <span>Удалить</span>
-              </button>
-            )}
-          </div>
-        ))}
+        {list.map((category) => {
+          const mergeCandidates = list.filter((item) => item.id !== category.id);
+          return (
+            <div key={category.id} className={category.active ? "category-row" : "category-row category-row--hidden"}>
+              {editingId === category.id ? (
+                <div className="category-edit-inline">
+                  <input
+                    value={editingValue}
+                    onChange={(event) => setEditingValue(event.target.value)}
+                    maxLength={48}
+                    aria-label="Новое название категории"
+                    autoFocus
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") void saveRename(category);
+                      if (event.key === "Escape") setEditingId(null);
+                    }}
+                  />
+                  <button type="button" className="directory-btn directory-btn--primary" disabled={savingCategory} onClick={() => void saveRename(category)}>Сохранить</button>
+                  <button type="button" className="directory-btn directory-btn--ghost" disabled={savingCategory} onClick={() => setEditingId(null)}>Отмена</button>
+                </div>
+              ) : (
+                <>
+                  <span className="category-row__text">
+                    <strong>{category.name}</strong>
+                    <small>
+                      {category.system ? "Системная категория" : "Пользовательская категория"}
+                      {category.description ? ` — ${category.description}` : ""}
+                    </small>
+                  </span>
+                  {category.system && (
+                    <span className="system-badge">
+                      <CabinetIcon name="lock" />
+                      Системная
+                    </span>
+                  )}
+                  <label className="switch">
+                    <input type="checkbox" checked={category.active} disabled={savingCategory} onChange={(event) => void toggleCategory(category.id, event.target.checked)} aria-label={`${category.name}: ${category.active ? "Активна" : "Скрыта"}`} />
+                    <span className="switch__track"><span className="switch__thumb" /></span>
+                    <em>{category.active ? "Активна" : "Скрыта"}</em>
+                  </label>
+                  {category.system ? (
+                    <span className="category-lock" aria-label="Системную категорию нельзя удалить">
+                      <CabinetIcon name="lock" />
+                    </span>
+                  ) : (
+                    <div className="category-row__actions">
+                      <button
+                        type="button"
+                        className="directory-btn directory-btn--ghost project-cat-action"
+                        aria-label={"Переименовать " + category.name}
+                        disabled={savingCategory}
+                        onClick={() => {
+                          setEditingId(category.id);
+                          setEditingValue(category.name);
+                        }}
+                      >
+                        <CabinetIcon name="edit" />
+                        <span>Изменить</span>
+                      </button>
+                      {mergeCandidates.length > 0 && (
+                        <button
+                          type="button"
+                          className="directory-btn directory-btn--soft project-cat-action"
+                          aria-label={"Объединить " + category.name}
+                          disabled={savingCategory}
+                          onClick={() => {
+                            setMergingSource(category);
+                            setMergeTargetId(mergeCandidates[0]?.id ?? "");
+                          }}
+                        >
+                          <span>Объединить</span>
+                        </button>
+                      )}
+                      <button type="button" className="category-delete" aria-label={"Удалить " + category.name} disabled={savingCategory} onClick={() => removeCategory(category.id)}>
+                        <CabinetIcon name="trash" />
+                        <span>Удалить</span>
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          );
+        })}
       </div>
       <div className="directory-hint">
         <CabinetIcon name="info" />
         <p>Системные категории можно скрывать тумблером, но нельзя удалять</p>
       </div>
+      <section className="settings-account-card" aria-label="Управление аккаунтом">
+        <div className="settings-account-card__copy">
+          <h3>Сессия аккаунта</h3>
+          <p>Завершите текущий сеанс работы в Bifintra на этом устройстве</p>
+        </div>
+        <button type="button" className="settings-logout-btn" onClick={onLogout}>
+          <CabinetIcon name="logout" />
+          <span>Выйти из аккаунта</span>
+        </button>
+      </section>
       {pendingRemoval && (
-        <div className="directory-modal" role="dialog" aria-modal="true" aria-labelledby="category-delete-title" onClick={() => setPendingRemoval(null)}>
+        <div
+          className="directory-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="category-delete-title"
+          onMouseDown={(event) => {
+            deleteModalMouseDownRef.current = event.target === event.currentTarget;
+          }}
+          onClick={(event) => {
+            const shouldClose = deleteModalMouseDownRef.current && event.target === event.currentTarget;
+            deleteModalMouseDownRef.current = false;
+            if (shouldClose) setPendingRemoval(null);
+          }}
+        >
           <div className="directory-modal__card" onClick={(event) => event.stopPropagation()}>
             <div className="directory-modal__head">
               <h3 id="category-delete-title">Удалить категорию?</h3>
@@ -2310,6 +2673,73 @@ function SettingsContent({ categories, operations, onAddCategory, onToggleCatego
               <button type="button" className="directory-btn directory-btn--danger" onClick={confirmCategoryRemoval}>
                 <CabinetIcon name="trash" />
                 <span>Удалить</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {mergingSource && (
+        <div
+          className="directory-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="category-merge-title"
+          onMouseDown={(event) => {
+            mergeModalMouseDownRef.current = event.target === event.currentTarget;
+          }}
+          onClick={(event) => {
+            const shouldClose = mergeModalMouseDownRef.current && event.target === event.currentTarget;
+            mergeModalMouseDownRef.current = false;
+            if (shouldClose) setMergingSource(null);
+          }}
+        >
+          <div className="directory-modal__card" onClick={(event) => event.stopPropagation()}>
+            <div className="directory-modal__head">
+              <h3 id="category-merge-title">Объединить «{mergingSource.name}»</h3>
+              <button type="button" className="icon-button" aria-label="Закрыть" onClick={() => setMergingSource(null)}>
+                <CabinetIcon name="x" />
+              </button>
+            </div>
+            <p className="operation-delete-modal__message">
+              Все операции из категории «{mergingSource.name}» будут перенесены на выбранную целевую статью без потери сумм, дат и истории.
+            </p>
+            <label>Целевая категория
+              <select
+                className="category-merge-select"
+                value={mergeTargetId}
+                onChange={(event) => setMergeTargetId(event.target.value)}
+              >
+                {list
+                  .filter((item) => item.id !== mergingSource.id)
+                  .map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}{item.system ? " (системная)" : ""}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <div className="directory-modal__actions">
+              <button type="button" className="directory-btn directory-btn--ghost" onClick={() => setMergingSource(null)}>Отмена</button>
+              <button
+                type="button"
+                className="directory-btn directory-btn--primary"
+                disabled={savingCategory || !mergeTargetId}
+                onClick={async () => {
+                  setSavingCategory(true);
+                  try {
+                    await onMergeCategories(Number(mergingSource.id), Number(mergeTargetId));
+                    const targetName = list.find((item) => item.id === mergeTargetId)?.name ?? "";
+                    setMergingSource(null);
+                    showMessage(`Категория «${mergingSource.name}» объединена с «${targetName}»`);
+                  } catch (cause) {
+                    showMessage(cause instanceof Error ? cause.message : "Не удалось объединить категории");
+                  } finally {
+                    setSavingCategory(false);
+                  }
+                }}
+              >
+                <CabinetIcon name="check" />
+                <span>Объединить</span>
               </button>
             </div>
           </div>
@@ -2338,12 +2768,37 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
   const [reviewFileName, setReviewFileName] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingOperation, setEditingOperation] = useState<Operation | null>(null);
-  const [opNotice, setOpNotice] = useState("");
+  const [opNotice, setOpNotice] = useState<{
+    text: string;
+    isError?: boolean;
+    targetMonthKey?: string;
+    showFilterActions?: boolean;
+  } | null>(null);
+  const opNoticeTimerRef = useRef<number | null>(null);
+  const showOpNotice = (
+    notice: { text: string; isError?: boolean; targetMonthKey?: string; showFilterActions?: boolean },
+    durationMs = 3600,
+  ) => {
+    if (opNoticeTimerRef.current !== null) {
+      window.clearTimeout(opNoticeTimerRef.current);
+      opNoticeTimerRef.current = null;
+    }
+    setOpNotice(notice);
+    if (durationMs > 0) {
+      opNoticeTimerRef.current = window.setTimeout(() => {
+        setOpNotice(null);
+        opNoticeTimerRef.current = null;
+      }, durationMs);
+    }
+  };
   const [pendingDeletion, setPendingDeletion] = useState<Operation | null>(null);
   const [deletingOperation, setDeletingOperation] = useState(false);
+  const deleteModalMouseDownRef = useRef(false);
+  const helpModalMouseDownRef = useRef(false);
   // Финансовые данные загружаются с API и больше не хранятся общей копией в localStorage.
   const [operations, setOperations] = useState<Operation[]>([]);
   const [projects, setProjects] = useState<DirectoryProject[]>([]);
+  const [templates, setTemplates] = useState<IndustryProjectTemplate[]>(INDUSTRY_PROJECT_TEMPLATES);
   const [liveCategories, setLiveCategories] = useState<Record<CategoryTab, LiveCategory[]>>(initialLiveCategories);
   const [apiCategories, setApiCategories] = useState<ApiCategory[]>([]);
   const [financeLoading, setFinanceLoading] = useState(true);
@@ -2368,24 +2823,40 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
       setProjects(mappedProjects);
       setApiCategories(categories);
       setLiveCategories({
-        expenses: categories.filter((item) => item.project_id == null && item.type === "EXPENSE").map((item) => ({ id: String(item.id), name: item.name, system: item.is_system, active: item.is_active })),
-        income: categories.filter((item) => item.project_id == null && item.type === "INCOME").map((item) => ({ id: String(item.id), name: item.name, system: item.is_system, active: item.is_active })),
-        taxes: categories.filter((item) => item.project_id == null && item.type === "TAX").map((item) => ({ id: String(item.id), name: item.name, system: item.is_system, active: item.is_active })),
+        expenses: categories.filter((item) => item.project_id == null && item.type === "EXPENSE").map((item) => ({ id: String(item.id), name: item.name, description: item.description ?? null, system: item.is_system, active: item.is_active })),
+        income: categories.filter((item) => item.project_id == null && item.type === "INCOME").map((item) => ({ id: String(item.id), name: item.name, description: item.description ?? null, system: item.is_system, active: item.is_active })),
+        taxes: categories.filter((item) => item.project_id == null && item.type === "TAX").map((item) => ({ id: String(item.id), name: item.name, description: item.description ?? null, system: item.is_system, active: item.is_active })),
       });
       setOperations(apiTransactions.map((row) => fromApiTransaction(row, apiProjects, categories)));
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "Не удалось загрузить данные из базы данных";
       setFinanceError(message);
-      setOpNotice(`Ошибка загрузки данных: ${message}`);
+      showOpNotice({ text: `Ошибка загрузки данных: ${message}`, isError: true }, 6000);
     } finally {
       setFinanceLoading(false);
     }
   }, []);
 
-  useEffect(() => { void loadFinanceData(); }, [loadFinanceData]);
+  useEffect(() => {
+    void loadFinanceData();
+    financeApi
+      .getTemplates()
+      .then((remoteTemplates) => {
+        if (Array.isArray(remoteTemplates) && remoteTemplates.length > 0) {
+          setTemplates(mapApiTemplatesToUi(remoteTemplates));
+        }
+      })
+      .catch(() => {
+        // Если бэкенд ещё без /templates — используем встроенный единый системный справочник.
+      });
+  }, [loadFinanceData]);
 
   const addGlobalCategory = async (name: string, type: ApiTransactionType) => {
     await financeApi.createCategory({ name, type, is_active: true });
+    await loadFinanceData();
+  };
+  const renameGlobalCategory = async (id: number, name: string) => {
+    await financeApi.updateCategory(id, { name });
     await loadFinanceData();
   };
   const toggleGlobalCategory = async (id: number, active: boolean) => {
@@ -2395,6 +2866,25 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
   const deleteGlobalCategory = async (id: number) => {
     await financeApi.deleteCategory(id);
     await loadFinanceData();
+  };
+  const mergeGlobalCategories = async (sourceId: number, targetId: number) => {
+    await financeApi.mergeCategories({
+      source_category_id: sourceId,
+      target_category_id: targetId,
+      delete_source: true,
+    });
+    await loadFinanceData();
+  };
+  const handleLogout = () => {
+    localStorage.removeItem("token");
+    localStorage.removeItem(sectionStorageKey);
+    setOperations([]);
+    setProjects([]);
+    setApiCategories([]);
+    setLiveCategories(initialLiveCategories);
+    setSelectedProjectNames([]);
+    setUser({ name: "Гость" });
+    navigate("login");
   };
 
   useEffect(() => {
@@ -2406,40 +2896,38 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
   }, [projects]);
   const [periodType, setPeriodType] = useState<ReportingPeriodType>("month");
   const [selectedPeriod, setSelectedPeriod] = useState(() => currentPeriodKey("month"));
-  const [openHeaderPopover, setOpenHeaderPopover] = useState<"notifications" | null>(null);
+  const [opsPeriodFilter, setOpsPeriodFilter] = useState<OperationPeriodFilter>("global");
+  const [opsSelectedMonth, setOpsSelectedMonth] = useState(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  });
+  const [opsSelectedYear, setOpsSelectedYear] = useState(() => String(new Date().getFullYear()));
+  const [opsSelectedQuarter, setOpsSelectedQuarter] = useState("1");
+  const [opsRangeStart, setOpsRangeStart] = useState("");
+  const [opsRangeEnd, setOpsRangeEnd] = useState("");
   const [helpOpen, setHelpOpen] = useState(false);
-  const notificationsPopoverRef = useRef<HTMLDivElement>(null);
   const navigateSection = (nextSection: CabinetSection) => {
     setSection(nextSection);
     try {
       localStorage.setItem(sectionStorageKey, nextSection);
     } catch (error) {
-      console.error("Не удалось сохранить активный раздел Finzentra.", error);
+      console.error("Не удалось сохранить активный раздел Bifintra.", error);
     }
     if (nextSection !== "statement") setReviewFileName(null);
   };
 
   useEffect(() => {
-    if (!openHeaderPopover && !helpOpen) return;
-    const closeOnPointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Node
-        && !notificationsPopoverRef.current?.contains(event.target)) {
-        setOpenHeaderPopover(null);
-      }
-    };
+    if (!helpOpen) return;
     const closeOnEscape = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") {
-        setOpenHeaderPopover(null);
         setHelpOpen(false);
       }
     };
-    document.addEventListener("pointerdown", closeOnPointerDown);
     document.addEventListener("keydown", closeOnEscape);
     return () => {
-      document.removeEventListener("pointerdown", closeOnPointerDown);
       document.removeEventListener("keydown", closeOnEscape);
     };
-  }, [openHeaderPopover, helpOpen]);
+  }, [helpOpen]);
 
   const activeCategoryNames: Record<OperationType, string[]> = {
     expense: liveCategories.expenses.filter((c) => c.active).map((c) => c.name),
@@ -2459,32 +2947,20 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
     name: string,
     description: string,
     template: IndustryProjectTemplate | null = null,
+    resolutions: Record<string, TemplateResolution> = {},
   ): Promise<DirectoryProject> => {
-    const templateCategories = template
-      ? [
-          ...template.categories.income,
-          ...template.categories.expenses,
-          ...template.categories.taxes,
-        ]
-      : [];
+    const preview = template ? previewTemplateLocally(template, apiCategories) : null;
+    const templateCategories =
+      template && preview ? buildResolvedSeeds(template, preview, resolutions) : [];
     const created = await financeApi.createProject({
       name,
       description,
       is_active: true,
+      template_code: template?.id ?? null,
+      template_resolutions: template ? resolutions : undefined,
       categories: templateCategories,
     });
-    try {
-      const refreshedCategories = await financeApi.getCategories(undefined, true);
-      setApiCategories(refreshedCategories);
-      setLiveCategories({
-        expenses: refreshedCategories.filter((item) => item.project_id == null && item.type === "EXPENSE").map((item) => ({ id: String(item.id), name: item.name, system: item.is_system, active: item.is_active })),
-        income: refreshedCategories.filter((item) => item.project_id == null && item.type === "INCOME").map((item) => ({ id: String(item.id), name: item.name, system: item.is_system, active: item.is_active })),
-        taxes: refreshedCategories.filter((item) => item.project_id == null && item.type === "TAX").map((item) => ({ id: String(item.id), name: item.name, system: item.is_system, active: item.is_active })),
-      });
-    } catch (cause) {
-      // Сам проект и его категории уже сохранены на сервере; не считаем создание неуспешным.
-      console.warn("Проект создан, но список категорий не удалось обновить.", cause);
-    }
+    await loadFinanceData();
     const mapped: DirectoryProject = {
       id: String(created.id),
       name: created.name,
@@ -2494,7 +2970,6 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
       categoriesCount: templateCategories.length,
       color: template?.accentColor ?? projectColors[projects.length % projectColors.length],
     };
-    setProjects((current) => [...current, mapped]);
     return mapped;
   };
 
@@ -2520,16 +2995,20 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
   const saveOperation = async (operation: Operation) => {
     const project = projects.find((item) => item.name === operation.project && !item.archived);
     if (!project) throw new Error("Выбранный проект не найден или находится в архиве");
+    const projectId = Number(project.id);
     const type = toApiTransactionType(operation.type);
-    let category = apiCategories.find((item) => item.name.toLocaleLowerCase() === operation.category.toLocaleLowerCase() && item.type === type && item.is_active);
+    const normalizedName = operation.category.trim().toLocaleLowerCase();
+    let category =
+      apiCategories.find((item) => item.project_id === projectId && item.name.toLocaleLowerCase() === normalizedName && item.type === type && item.is_active) ??
+      apiCategories.find((item) => item.project_id == null && item.name.toLocaleLowerCase() === normalizedName && item.type === type && item.is_active);
     if (!category) {
       category = await financeApi.createCategory({ name: operation.category.trim(), type, is_active: true });
       setApiCategories((items) => [...items, category!]);
       const bucket: CategoryTab = operation.type === "income" ? "income" : operation.type === "tax" ? "taxes" : "expenses";
-      setLiveCategories((items) => ({ ...items, [bucket]: [...items[bucket], { id: String(category!.id), name: category!.name, system: category!.is_system, active: true }] }));
+      setLiveCategories((items) => ({ ...items, [bucket]: [...items[bucket], { id: String(category!.id), name: category!.name, description: category!.description ?? null, system: category!.is_system, active: true }] }));
     }
     const payload = {
-      project_id: Number(project.id), category_id: category.id, type,
+      project_id: projectId, category_id: category.id, type,
       amount: Math.abs(operation.amount), date_fact: uiDateToApiDate(operation.date),
       date_period: uiDateToApiDate(operation.periodDate), comment: operation.comment.trim() || null,
       attachment_url: null,
@@ -2570,12 +3049,11 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
         ? { ...project, operations: Math.max(0, project.operations - 1) }
         : project));
       setPendingDeletion(null);
-      setOpNotice("Операция удалена");
+      showOpNotice({ text: "Операция удалена" }, 3200);
     } catch {
-      setOpNotice("Не удалось удалить операцию");
+      showOpNotice({ text: "Не удалось удалить операцию", isError: true }, 3600);
     } finally {
       setDeletingOperation(false);
-      window.setTimeout(() => setOpNotice(""), 3200);
     }
   };
 
@@ -2594,7 +3072,7 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
         <button type="button" className="sidebar-help" onClick={() => setHelpOpen(true)} aria-haspopup="dialog">
           <span>?</span><div><strong>Нужна помощь?</strong><p>Справка по сервису</p></div><CabinetIcon name="chevron" />
         </button>
-        <button className="user-profile" onClick={() => { localStorage.removeItem("token"); setUser({ name: "Гость" }); navigate("home"); }}>
+        <button className="user-profile" onClick={handleLogout} title="Выйти из аккаунта">
           <span className="user-profile__avatar">{userName.charAt(0).toUpperCase()}</span><span><strong>{userName}</strong></span><CabinetIcon name="more" />
         </button>
       </aside>
@@ -2603,40 +3081,110 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
         {!(section === "statement" && reviewFileName !== null) && <header className="cabinet-header">
           <div><p>{sectionTitles[section][1]}</p><h1>{sectionTitles[section][0]}</h1></div>
           <div className="cabinet-header__actions">
-            <div className="header-popover-anchor" ref={notificationsPopoverRef}>
-              <button
-                type="button"
-                className="notification-button"
-                aria-label="Уведомления"
-                aria-haspopup="dialog"
-                aria-expanded={openHeaderPopover === "notifications"}
-                onClick={() => setOpenHeaderPopover((current) => current === "notifications" ? null : "notifications")}
-              >
-                <CabinetIcon name="bell" />
-              </button>
-              {openHeaderPopover === "notifications" && (
-                <div className="header-popover notifications-popover" role="dialog" aria-label="Уведомления">
-                  <strong>Уведомления</strong>
-                  <p role="status">Новых уведомлений нет</p>
-                </div>
-              )}
-            </div>
             {section !== "statement" && <button className="cabinet-primary" onClick={openNewOperation}><CabinetIcon name="plus" /><span>Добавить операцию</span></button>}
           </div>
         </header>}
         <div className="cabinet-content">
-          {financeLoading && <div className="directory-toast" role="status">Загружаем ваши данные из базы данных…</div>}
-          {financeError && <div className="directory-toast directory-toast--error" role="alert">Не удалось загрузить данные с сервера: {financeError}. Проверьте, что бэкенд запущен и выполнены миграции БД.</div>}
+          {financeLoading && <div className="directory-toast" role="status"><span>Загружаем ваши данные из базы данных…</span></div>}
+          {financeError && <div className="directory-toast directory-toast--error" role="alert"><span>Не удалось загрузить данные с сервера: {financeError}. Проверьте, что бэкенд запущен и выполнены миграции БД.</span></div>}
           {opNotice && (
-            <div className={`directory-toast ${opNotice === "Не удалось удалить операцию" ? "directory-toast--error" : ""}`} role="status"><CabinetIcon name={opNotice === "Не удалось удалить операцию" ? "info" : "check"} /><span>{opNotice}</span></div>
+            <div className={`directory-toast ${opNotice.isError ? "directory-toast--error" : ""}`} role="status">
+              <CabinetIcon name={opNotice.isError ? "info" : "check"} />
+              <div className="directory-toast__body">
+                <span>{opNotice.text}</span>
+                {opNotice.showFilterActions && (
+                  <div className="directory-toast__actions">
+                    {opNotice.targetMonthKey && (
+                      <button
+                        type="button"
+                        className="directory-toast__action-btn"
+                        onClick={() => {
+                          setPeriodType("month");
+                          setSelectedPeriod(opNotice.targetMonthKey!);
+                          setOpsPeriodFilter("month");
+                          setOpsSelectedMonth(opNotice.targetMonthKey!);
+                          setOpNotice(null);
+                        }}
+                      >
+                        Перейти к периоду
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="directory-toast__action-btn"
+                      onClick={() => {
+                        setOpsPeriodFilter("all");
+                        setOpNotice(null);
+                      }}
+                    >
+                      Показать все
+                    </button>
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                className="directory-toast__close"
+                aria-label="Скрыть уведомление"
+                onClick={() => setOpNotice(null)}
+              >
+                <CabinetIcon name="x" />
+              </button>
+            </div>
           )}
           {section === "dashboard" && <DashboardContent projects={projects} operations={operations} periodType={periodType} selectedPeriod={selectedPeriod} onPeriodChange={(nextType, nextPeriod) => { setPeriodType(nextType); setSelectedPeriod(nextPeriod); }} selectedProjects={selectedProjectNames} onSelectedProjectsChange={setSelectedProjectNames} />}
-          {section === "operations" && <OperationsContent operations={operations} projects={projects} onAdd={openNewOperation} onDelete={setPendingDeletion} onEdit={openEditOperation} periodType={periodType} selectedPeriod={selectedPeriod} />}
-          {section === "projects" && <ProjectsContent projects={projects} operations={operations} onFinanceDataChanged={loadFinanceData} onCreateProject={createProject} onUpdateProject={updateProject} onSetProjectActive={setProjectActive} onDeleteProject={deleteProject} onProjectRenamed={(previousName, nextName) => {
-            setOperations((current) => current.map((operation) => operation.project === previousName ? { ...operation, project: nextName } : operation));
-            setSelectedProjectNames((current) => current.map((name) => name === previousName ? nextName : name));
-          }} />}
-          {section === "settings" && <SettingsContent categories={liveCategories} operations={operations} onAddCategory={addGlobalCategory} onToggleCategory={toggleGlobalCategory} onDeleteCategory={deleteGlobalCategory} />}
+          {section === "operations" && (
+            <OperationsContent
+              operations={operations}
+              projects={projects}
+              onAdd={openNewOperation}
+              onDelete={setPendingDeletion}
+              onEdit={openEditOperation}
+              periodType={periodType}
+              selectedPeriod={selectedPeriod}
+              periodFilter={opsPeriodFilter}
+              onPeriodFilterChange={setOpsPeriodFilter}
+              selectedMonth={opsSelectedMonth}
+              onSelectedMonthChange={setOpsSelectedMonth}
+              selectedYear={opsSelectedYear}
+              onSelectedYearChange={setOpsSelectedYear}
+              selectedQuarter={opsSelectedQuarter}
+              onSelectedQuarterChange={setOpsSelectedQuarter}
+              rangeStart={opsRangeStart}
+              onRangeStartChange={setOpsRangeStart}
+              rangeEnd={opsRangeEnd}
+              onRangeEndChange={setOpsRangeEnd}
+            />
+          )}
+          {section === "projects" && (
+            <ProjectsContent
+              projects={projects}
+              templates={templates}
+              apiCategories={apiCategories}
+              operations={operations}
+              onFinanceDataChanged={loadFinanceData}
+              onCreateProject={createProject}
+              onUpdateProject={updateProject}
+              onSetProjectActive={setProjectActive}
+              onDeleteProject={deleteProject}
+              onProjectRenamed={(previousName, nextName) => {
+                setOperations((current) => current.map((operation) => operation.project === previousName ? { ...operation, project: nextName } : operation));
+                setSelectedProjectNames((current) => current.map((name) => name === previousName ? nextName : name));
+              }}
+            />
+          )}
+          {section === "settings" && (
+            <SettingsContent
+              categories={liveCategories}
+              operations={operations}
+              onAddCategory={addGlobalCategory}
+              onRenameCategory={renameGlobalCategory}
+              onToggleCategory={toggleGlobalCategory}
+              onDeleteCategory={deleteGlobalCategory}
+              onMergeCategories={mergeGlobalCategories}
+              onLogout={handleLogout}
+            />
+          )}
           {section === "statement" && (
             <BankStatementUpload
               projects={projects}
@@ -2646,8 +3194,7 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
                 // Серверный confirm уже записал подтверждённые операции в transactions.
                 // Повторно POST не отправляем — перечитываем канонические данные из БД.
                 void loadFinanceData().then(() => {
-                  setOpNotice(`Импортировано операций в учёт: ${importedOps.length}`);
-                  window.setTimeout(() => setOpNotice(""), 3600);
+                  showOpNotice({ text: `Импортировано операций в учёт: ${importedOps.length}` }, 3600);
                 });
               }}
               onReviewStateChange={setReviewFileName}
@@ -2656,7 +3203,20 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
           )}
         </div>
         {pendingDeletion && (
-          <div className="directory-modal operation-delete-modal" role="dialog" aria-modal="true" aria-labelledby="operation-delete-title" onClick={() => { if (!deletingOperation) setPendingDeletion(null); }}>
+          <div
+            className="directory-modal operation-delete-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="operation-delete-title"
+            onMouseDown={(event) => {
+              deleteModalMouseDownRef.current = event.target === event.currentTarget;
+            }}
+            onClick={(event) => {
+              const shouldClose = deleteModalMouseDownRef.current && event.target === event.currentTarget;
+              deleteModalMouseDownRef.current = false;
+              if (shouldClose && !deletingOperation) setPendingDeletion(null);
+            }}
+          >
             <div className="directory-modal__card" onClick={(event) => event.stopPropagation()}>
               <div className="directory-modal__head">
                 <h3 id="operation-delete-title">Вы уверены?</h3>
@@ -2664,7 +3224,12 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
                   <CabinetIcon name="x" />
                 </button>
               </div>
-              <p className="operation-delete-modal__message">Операция «{pendingDeletion.comment}» будет удалена.</p>
+              <p className="operation-delete-modal__message">
+                {(() => {
+                  const label = pendingDeletion.comment.trim() || pendingDeletion.category.trim();
+                  return label ? `Операция «${label}» будет удалена.` : "Операция будет удалена.";
+                })()}
+              </p>
               <div className="directory-modal__actions">
                 <button type="button" className="directory-btn directory-btn--ghost" disabled={deletingOperation} onClick={() => setPendingDeletion(null)}>Отмена</button>
                 <button type="button" className="directory-btn directory-btn--danger" disabled={deletingOperation} onClick={confirmOperationDeletion}>
@@ -2686,11 +3251,50 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
             onSaved={async (op) => {
               try {
                 const saved = await saveOperation(op);
-                setOpNotice(`Операция «${saved.comment}» ${editingOperation ? "обновлена" : "добавлена"}`);
+                const actionWord = editingOperation ? "обновлена" : "добавлена";
+                const opLabel = saved.comment.trim() || saved.category.trim();
+                const filterState: OperationsPeriodFilterState = {
+                  periodFilter: opsPeriodFilter,
+                  globalPeriodType: periodType,
+                  globalSelectedPeriod: selectedPeriod,
+                  selectedMonth: opsSelectedMonth,
+                  selectedYear: opsSelectedYear,
+                  selectedQuarter: opsSelectedQuarter,
+                  rangeStart: opsRangeStart,
+                  rangeEnd: opsRangeEnd,
+                };
+                const targetMonthKey = monthKeyFromUiDate(saved.date);
+                const hiddenByFilter =
+                  section === "operations" &&
+                  !matchesOperationsPeriodFilter(saved.date, filterState);
+                if (hiddenByFilter && targetMonthKey) {
+                  const targetLabel = formatPeriodLabelRu(targetMonthKey, "month");
+                  const activeFilterLabel = describeOperationsPeriodFilter(filterState);
+                  showOpNotice(
+                    {
+                      text: `Операция сохранена и перенесена в ${targetLabel} (скрыта текущим фильтром за ${activeFilterLabel})`,
+                      targetMonthKey,
+                      showFilterActions: true,
+                    },
+                    8000,
+                  );
+                } else {
+                  showOpNotice(
+                    {
+                      text: opLabel ? `Операция «${opLabel}» ${actionWord}` : `Операция ${actionWord}`,
+                    },
+                    3600,
+                  );
+                }
                 setDrawerOpen(false);
-                window.setTimeout(() => setOpNotice(""), 3200);
               } catch (cause) {
-                setOpNotice(cause instanceof Error ? cause.message : "Не удалось сохранить операцию в базе данных");
+                showOpNotice(
+                  {
+                    text: cause instanceof Error ? cause.message : "Не удалось сохранить операцию в базе данных",
+                    isError: true,
+                  },
+                  5000,
+                );
               }
             }}
             onCreateProject={createProject}
@@ -2698,16 +3302,44 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
         )}
       </main>
       {helpOpen && (
-        <div className="directory-modal help-modal" role="dialog" aria-modal="true" aria-labelledby="help-modal-title" onClick={() => setHelpOpen(false)}>
+        <div
+          className="directory-modal help-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="help-modal-title"
+          onMouseDown={(event) => {
+            helpModalMouseDownRef.current = event.target === event.currentTarget;
+          }}
+          onClick={(event) => {
+            const shouldClose = helpModalMouseDownRef.current && event.target === event.currentTarget;
+            helpModalMouseDownRef.current = false;
+            if (shouldClose) setHelpOpen(false);
+          }}
+        >
           <div className="directory-modal__card help-modal__card" onClick={(event) => event.stopPropagation()}>
             <div className="directory-modal__head">
               <h3 id="help-modal-title">Как работать с отчётом</h3>
               <button type="button" className="icon-button" aria-label="Закрыть справку" onClick={() => setHelpOpen(false)}><CabinetIcon name="x" /></button>
             </div>
             <div className="help-modal__content">
-              <section><strong>Дата факта и дата периода</strong><p>Дата факта — день, когда деньги поступили или были списаны. Дата периода — период, к которому относится доход или расход. Например, оплата в апреле за мартовскую работу отражается в апреле по дате факта и в марте по дате периода.</p></section>
-              <section><strong>Кассовый метод</strong><p>Учитывает операции по дате фактического поступления или списания денег.</p></section>
-              <section><strong>Метод начисления</strong><p>Учитывает доходы и расходы в периоде, к которому они относятся, независимо от даты оплаты.</p></section>
+              <section>
+                <strong>Дата начисления</strong>
+                <p>Дата начисления показывает, к какому периоду относится доход или расход. Она помогает учитывать финансовые результаты в том месяце, к которому относится операция, даже если деньги поступили или были списаны в другое время.</p>
+                <p><em>Пример: 25 октября вы оплатили аренду помещения за ноябрь. Укажите 30 ноября — расход относится к ноябрю.</em></p>
+              </section>
+              <section>
+                <strong>Дата факта</strong>
+                <p>Дата факта — это день, когда деньги действительно поступили на ваш счёт или были списаны с него.</p>
+                <p><em>Пример: 25 октября вы оплатили аренду за ноябрь. Укажите 25 октября — день, когда вы совершили оплату.</em></p>
+              </section>
+              <section>
+                <strong>Метод начисления</strong>
+                <p>Доходы и расходы учитываются в том периоде, к которому они относятся, независимо от даты поступления или списания денег.</p>
+              </section>
+              <section>
+                <strong>Кассовый метод</strong>
+                <p>Доходы и расходы учитываются по дате фактического поступления или списания денег.</p>
+              </section>
             </div>
           </div>
         </div>
@@ -2767,6 +3399,11 @@ export default function App() {
   }, []);
 
   const navigate = (next: Screen) => {
+    if (next === "app" && !localStorage.getItem("token")) {
+      setScreen("login");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
     setScreen(next);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -2775,12 +3412,14 @@ export default function App() {
     return (
       <div className="destination" role="status" aria-live="polite">
         <div className="destination__content">
-          <p className="auth-kicker">Finzentra</p>
+          <p className="auth-kicker">Bifintra</p>
           <h1>Восстанавливаем рабочее пространство…</h1>
         </div>
       </div>
     );
   }
+
+  const isAuthenticated = Boolean(localStorage.getItem("token"));
 
   return (
     <AppUserContext.Provider value={{ user, setUser }}>
@@ -2788,7 +3427,7 @@ export default function App() {
       {screen === "login" && <Login navigate={navigate} />}
       {screen === "recover" && <Recovery navigate={navigate} />}
       {screen === "new-password" && <NewPassword navigate={navigate} />}
-      {screen === "app" && <AppDestination navigate={navigate} />}
+      {screen === "app" && (isAuthenticated ? <AppDestination navigate={navigate} /> : <Login navigate={navigate} />)}
       {screen === "home" && <Home navigate={navigate} />}
     </AppUserContext.Provider>
   );

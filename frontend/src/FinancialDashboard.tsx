@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDownRight, ArrowUpRight, ChevronDown, ChevronRight, Percent } from "lucide-react";
+import ContextTooltip, { ACCOUNTING_TOOLTIPS } from "./ContextTooltip";
 import CustomSelect from "./CustomSelect";
 import FinancialCharts from "./FinancialCharts";
 import TruncatedValue from "./TruncatedValue";
@@ -378,6 +379,7 @@ export default function FinancialDashboard({
     tax: true,
   });
   const projectPickerRef = useRef<HTMLDivElement>(null);
+  const sheetMouseDownOnBackdropRef = useRef(false);
 
   useEffect(() => {
     const media = window.matchMedia("(max-width: 767px)");
@@ -562,10 +564,31 @@ export default function FinancialDashboard({
         </div>
 
         <div className="dashboard-filter dashboard-filter--method">
-          <span className="dashboard-filter__label">Метод учёта</span>
+          <div className="dashboard-filter__label-row">
+            <span className="dashboard-filter__label">Метод учёта</span>
+            <ContextTooltip
+              content={ACCOUNTING_TOOLTIPS.accountingMethodOverview}
+              label="Подсказка: какой метод учёта выбрать"
+              placement="top"
+            />
+          </div>
           <div className="dashboard-segmented">
-            <button type="button" className={accountingMethod === "pnl" ? "is-active" : ""} onClick={() => setAccountingMethod("pnl")}>Метод начисления</button>
-            <button type="button" className={accountingMethod === "cashflow" ? "is-active" : ""} onClick={() => setAccountingMethod("cashflow")}>Кассовый метод</button>
+            <div className="dashboard-segmented__cell">
+              <button type="button" className={accountingMethod === "pnl" ? "is-active" : ""} onClick={() => setAccountingMethod("pnl")}>Метод начисления</button>
+              <ContextTooltip
+                content={ACCOUNTING_TOOLTIPS.accrualMethod}
+                label="Подсказка: метод начисления"
+                placement="bottom"
+              />
+            </div>
+            <div className="dashboard-segmented__cell">
+              <button type="button" className={accountingMethod === "cashflow" ? "is-active" : ""} onClick={() => setAccountingMethod("cashflow")}>Кассовый метод</button>
+              <ContextTooltip
+                content={ACCOUNTING_TOOLTIPS.cashMethod}
+                label="Подсказка: кассовый метод"
+                placement="bottom"
+              />
+            </div>
           </div>
         </div>
 
@@ -605,7 +628,18 @@ export default function FinancialDashboard({
       </section>
 
       {projectPickerOpen && isMobile && (
-        <div className="project-sheet-backdrop" role="presentation" onClick={() => setProjectPickerOpen(false)}>
+        <div
+          className="project-sheet-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            sheetMouseDownOnBackdropRef.current = event.target === event.currentTarget;
+          }}
+          onClick={(event) => {
+            const shouldClose = sheetMouseDownOnBackdropRef.current && event.target === event.currentTarget;
+            sheetMouseDownOnBackdropRef.current = false;
+            if (shouldClose) setProjectPickerOpen(false);
+          }}
+        >
           <section
             className="project-sheet"
             role="dialog"

@@ -1,35 +1,58 @@
-import { useEffect, useState } from "react"
-import { ArrowLeft, Check, Layers, SlidersHorizontal, Sparkles, X } from "lucide-react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { AlertTriangle, ArrowLeft, Check, Layers, SlidersHorizontal, Sparkles, X } from "lucide-react"
+import type { ApiCategory } from "./api/financeApi"
 import { INDUSTRY_PROJECT_TEMPLATES } from "./data/projectTemplates"
-import type { IndustryProjectTemplate } from "./types/templates"
+import { previewTemplateLocally } from "./services/templateMatcher"
+import type {
+  IndustryProjectTemplate,
+  TemplateMatchItem,
+  TemplateResolution,
+} from "./types/templates"
 
 type WizardStep = "mode" | "select-template" | "preview-template" | "manual"
 
 interface ProjectCreationModalProps {
   existingProjectNames: string[]
+  templates?: IndustryProjectTemplate[]
+  existingCategories?: ApiCategory[]
   inline?: boolean
   onClose: () => void
   onConfirm: (payload: {
     name: string
     description: string
     template: IndustryProjectTemplate | null
+    resolutions: Record<string, TemplateResolution>
   }) => void | Promise<void>
+}
+
+const MATCH_STATUS_LABEL: Record<TemplateMatchItem["status"], string> = {
+  already_attached: "Уже подключена",
+  matched_system: "Системная статья",
+  matched_user: "Повторное использование",
+  suggested_equivalent: "Подтвердите соответствие",
+  ambiguous: "Требуется выбор",
+  will_create: "Новая статья",
 }
 
 export default function ProjectCreationModal({
   existingProjectNames,
+  templates = INDUSTRY_PROJECT_TEMPLATES,
+  existingCategories = [],
   inline = false,
   onClose,
   onConfirm,
 }: ProjectCreationModalProps) {
+  const availableTemplates = templates.length > 0 ? templates : INDUSTRY_PROJECT_TEMPLATES
   const [step, setStep] = useState<WizardStep>("mode")
   const [selectedTemplate, setSelectedTemplate] = useState<IndustryProjectTemplate>(
-    INDUSTRY_PROJECT_TEMPLATES[0],
+    availableTemplates[0],
   )
+  const [resolutions, setResolutions] = useState<Record<string, TemplateResolution>>({})
   const [name, setName] = useState("")
   const [description, setDescription] = useState("")
   const [error, setError] = useState("")
   const [submitting, setSubmitting] = useState(false)
+  const mouseDownOnBackdropRef = useRef(false)
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -41,6 +64,31 @@ export default function ProjectCreationModal({
     document.addEventListener("keydown", onKeyDown, true)
     return () => document.removeEventListener("keydown", onKeyDown, true)
   }, [onClose])
+
+  const preview = useMemo(
+    () => previewTemplateLocally(selectedTemplate, existingCategories),
+    [selectedTemplate, existingCategories],
+  )
+
+  const matchByCode = useMemo(
+    () =>
+      new Map(
+        preview.items.map((item) => [
+          item.template_item.system_code || item.template_item.name.toLowerCase(),
+          item,
+        ]),
+      ),
+    [preview],
+  )
+
+  const itemsRequiringChoice = useMemo(
+    () => preview.items.filter((item) => item.requires_user_choice),
+    [preview],
+  )
+
+  const setItemResolution = (key: string, resolution: TemplateResolution) => {
+    setResolutions((current) => ({ ...current, [key]: resolution }))
+  }
 
   const validateAndSubmit = async (template: IndustryProjectTemplate | null) => {
     const cleanName = name.trim()
@@ -65,6 +113,7 @@ export default function ProjectCreationModal({
         name: cleanName,
         description: cleanDescription,
         template,
+        resolutions: template ? resolutions : {},
       })
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Не удалось создать проект")
@@ -73,13 +122,41 @@ export default function ProjectCreationModal({
     }
   }
 
+  const renderPreviewList = (
+    items: IndustryProjectTemplate["categories"]["income"],
+  ) => (
+    <ul>
+      {items.map((item) => {
+        const match = matchByCode.get(item.systemCode) ?? matchByCode.get(item.name.toLowerCase())
+        const status = match?.status ?? "matched_system"
+        return (
+          <li key={item.systemCode} title={item.description}>
+            <span>{item.name}</span>
+            {match && (
+              <small className={`template-match-badge template-match-badge--${status}`}>
+                {MATCH_STATUS_LABEL[status]}
+              </small>
+            )}
+          </li>
+        )
+      })}
+    </ul>
+  )
+
   return (
     <div
       className={`directory-modal${inline ? " directory-modal--inline" : ""} project-wizard-backdrop`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="project-wizard-title"
-      onClick={onClose}
+      onMouseDown={(event) => {
+        mouseDownOnBackdropRef.current = event.target === event.currentTarget
+      }}
+      onClick={(event) => {
+        const shouldClose = mouseDownOnBackdropRef.current && event.target === event.currentTarget
+        mouseDownOnBackdropRef.current = false
+        if (shouldClose) onClose()
+      }}
     >
       <div
         className="directory-modal__card project-wizard"
@@ -134,7 +211,7 @@ export default function ProjectCreationModal({
                   </div>
                   <strong>Использовать готовый шаблон</strong>
                   <p>
-                    Выберите ваш вид бизнеса — система автоматически наполнит проект категориями доходов, расходов и налогов.
+                    Выберите ваш вид бизнеса — система автоматически наполнит проект статьями из единого системного справочника без создания дублей.
                   </p>
                 </button>
 
@@ -163,11 +240,11 @@ export default function ProjectCreationModal({
           {step === "select-template" && (
             <>
               <p className="project-wizard__lead">
-                Выберите отраслевой шаблон — на следующем экране вы увидите его категории перед созданием проекта.
+                Выберите отраслевой шаблон — на следующем экране вы увидите его статьи и возможные совпадения с уже существующими категориями.
               </p>
 
               <div className="wizard-template-grid">
-                {INDUSTRY_PROJECT_TEMPLATES.map((template) => {
+                {availableTemplates.map((template) => {
                   const isSelected = selectedTemplate.id === template.id
                   return (
                     <button
@@ -176,6 +253,7 @@ export default function ProjectCreationModal({
                       className={`wizard-template-card${isSelected ? " is-selected" : ""}`}
                       onClick={() => {
                         setSelectedTemplate(template)
+                        setResolutions({})
                         setError("")
                         setStep("preview-template")
                       }}
@@ -239,10 +317,78 @@ export default function ProjectCreationModal({
                 {error && <p className="directory-error">{error}</p>}
               </div>
 
+              {itemsRequiringChoice.length > 0 && (
+                <section className="template-resolution-box" aria-label="Сопоставление существующих статей">
+                  <header className="template-resolution-box__head">
+                    <AlertTriangle size={16} aria-hidden="true" />
+                    <div>
+                      <strong>Сопоставление существующих статей ({itemsRequiringChoice.length})</strong>
+                      <p>
+                        Найдены похожие пользовательские статьи. Система не объединяет их автоматически — выберите подходящее действие.
+                      </p>
+                    </div>
+                  </header>
+                  <div className="template-resolution-list">
+                    {itemsRequiringChoice.map((item) => {
+                      const key = item.template_item.system_code || item.template_item.name.toLowerCase()
+                      const selected = resolutions[key]
+                      return (
+                        <div className="template-resolution-item" key={key}>
+                          <div className="template-resolution-item__title">
+                            <strong>{item.template_item.name}</strong>
+                            <span className={`template-match-badge template-match-badge--${item.status}`}>
+                              {MATCH_STATUS_LABEL[item.status]}
+                            </span>
+                          </div>
+                          <div className="template-resolution-choices">
+                            {item.candidates.map((cand) => {
+                              const active =
+                                selected?.action === "use_existing" &&
+                                selected.category_id === cand.id
+                              return (
+                                <button
+                                  key={cand.id}
+                                  type="button"
+                                  className={`template-choice-btn${active ? " is-active" : ""}`}
+                                  onClick={() =>
+                                    setItemResolution(key, {
+                                      action: "use_existing",
+                                      category_id: cand.id,
+                                    })
+                                  }
+                                >
+                                  Использовать «{cand.name}»
+                                </button>
+                              )
+                            })}
+                            {item.system_category && (
+                              <button
+                                type="button"
+                                className={`template-choice-btn${selected?.action === "use_system" ? " is-active" : ""}`}
+                                onClick={() => setItemResolution(key, { action: "use_system" })}
+                              >
+                                Подключить системную «{item.system_category.name}»
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className={`template-choice-btn${selected?.action === "skip" ? " is-active" : ""}`}
+                              onClick={() => setItemResolution(key, { action: "skip" })}
+                            >
+                              Пропустить
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </section>
+              )}
+
               <div className="wizard-preview-block">
                 <div className="wizard-preview-block__head">
                   <h4>Предварительный список категорий</h4>
-                  <span>Редактирование будет доступно после создания проекта</span>
+                  <span>Все статьи привязаны к единому системному справочнику</span>
                 </div>
 
                 <div className="wizard-preview-groups">
@@ -251,11 +397,7 @@ export default function ProjectCreationModal({
                       <strong>Доходы</strong>
                       <span className="wizard-type-pill wizard-type-pill--income">INCOME</span>
                     </header>
-                    <ul>
-                      {selectedTemplate.categories.income.map((item) => (
-                        <li key={item.name}>{item.name}</li>
-                      ))}
-                    </ul>
+                    {renderPreviewList(selectedTemplate.categories.income)}
                   </section>
 
                   <section className="wizard-preview-group">
@@ -263,11 +405,7 @@ export default function ProjectCreationModal({
                       <strong>Расходы</strong>
                       <span className="wizard-type-pill wizard-type-pill--expense">EXPENSE</span>
                     </header>
-                    <ul>
-                      {selectedTemplate.categories.expenses.map((item) => (
-                        <li key={item.name}>{item.name}</li>
-                      ))}
-                    </ul>
+                    {renderPreviewList(selectedTemplate.categories.expenses)}
                   </section>
 
                   <section className="wizard-preview-group">
@@ -275,11 +413,7 @@ export default function ProjectCreationModal({
                       <strong>Налоги</strong>
                       <span className="wizard-type-pill wizard-type-pill--tax">TAX</span>
                     </header>
-                    <ul>
-                      {selectedTemplate.categories.taxes.map((item) => (
-                        <li key={item.name}>{item.name}</li>
-                      ))}
-                    </ul>
+                    {renderPreviewList(selectedTemplate.categories.taxes)}
                   </section>
                 </div>
               </div>
@@ -317,7 +451,7 @@ export default function ProjectCreationModal({
               <div className="directory-hint wizard-manual-hint">
                 <Layers size={18} aria-hidden="true" />
                 <p>
-                  Проект будет создан с собственным пустым набором категорий — вы сможете добавить нужные статьи доходов, расходов и налогов сразу после создания.
+                  Проект будет создан с собственным пустым набором категорий — вы сможете добавить нужные статьи или подключить отраслевой шаблон позже.
                 </p>
               </div>
             </>

@@ -1,5 +1,11 @@
 import { apiRequest } from "./client"
 import { API_ENDPOINTS } from "./endpoints"
+import type {
+  CategoryMergeResponse,
+  TemplateApplyResponse,
+  TemplatePreviewResponse,
+  TemplateResolution,
+} from "../types/templates"
 
 export type ApiTransactionType = "INCOME" | "EXPENSE" | "TAX"
 
@@ -13,15 +19,27 @@ export interface ApiProject {
 export interface ApiCategorySeed {
   name: string
   type: ApiTransactionType
+  system_code?: string | null
 }
 
 export interface ApiCategory {
   id: number
+  system_code?: string | null
   name: string
+  description?: string | null
   type: ApiTransactionType
   is_system: boolean
   is_active: boolean
   project_id?: number | null
+}
+
+export interface ApiTemplateDto {
+  id: number
+  code: string
+  name: string
+  short_description?: string | null
+  application_area?: string | null
+  categories: ApiCategory[]
 }
 
 export interface ApiTransaction {
@@ -103,9 +121,37 @@ export interface ApiReport {
 }
 
 export const financeApi = {
+  getTemplates: () => apiRequest<ApiTemplateDto[]>(API_ENDPOINTS.templates),
+  previewProjectTemplate: (projectId: number, templateCode: string) =>
+    apiRequest<TemplatePreviewResponse>(
+      `${API_ENDPOINTS.projects}/${projectId}/templates/${templateCode}/preview`,
+    ),
+  applyProjectTemplate: (
+    projectId: number,
+    templateCode: string,
+    payload: { resolutions?: Record<string, TemplateResolution>; skip_ambiguous?: boolean } = {},
+  ) =>
+    apiRequest<TemplateApplyResponse>(
+      `${API_ENDPOINTS.projects}/${projectId}/templates/${templateCode}/apply`,
+      { method: "POST", body: payload },
+    ),
+  mergeCategories: (payload: {
+    source_category_id: number
+    target_category_id: number
+    delete_source?: boolean
+  }) =>
+    apiRequest<CategoryMergeResponse>(`${API_ENDPOINTS.categories}/merge`, {
+      method: "POST",
+      body: payload,
+    }),
   getProjects: () => apiRequest<ApiProject[]>(API_ENDPOINTS.projects),
-  createProject: (payload: Pick<ApiProject, "name" | "description" | "is_active"> & { categories?: ApiCategorySeed[] }) =>
-    apiRequest<ApiProject>(API_ENDPOINTS.projects, { method: "POST", body: payload }),
+  createProject: (
+    payload: Pick<ApiProject, "name" | "description" | "is_active"> & {
+      template_code?: string | null
+      template_resolutions?: Record<string, TemplateResolution>
+      categories?: ApiCategorySeed[]
+    },
+  ) => apiRequest<ApiProject>(API_ENDPOINTS.projects, { method: "POST", body: payload }),
   updateProject: (id: number, payload: Pick<ApiProject, "name" | "description" | "is_active">) =>
     apiRequest<ApiProject>(`${API_ENDPOINTS.projects}/${id}`, { method: "PATCH", body: payload }),
   deleteProject: (id: number) =>

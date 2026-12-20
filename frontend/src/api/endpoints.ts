@@ -4,6 +4,7 @@ export const API_ENDPOINTS = {
   transactions: "/transactions",
   projects: "/projects",
   categories: "/categories",
+  templates: "/templates",
   reports: "/reports",
   reportComparison: "/reports/comparison",
   importUpload: "/import/upload",
