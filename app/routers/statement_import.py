@@ -144,7 +144,7 @@ def update_imported_transaction(transaction_id: int, payload: TransactionUpdateR
     if payload.transaction_date is not None:
         tx.transaction_date = payload.transaction_date
         if payload.date_fact is None: tx.date_fact = payload.transaction_date
-        if payload.date_period is None: tx.date_period = payload.transaction_date
+        if payload.date_period is None and tx.date_period is None: tx.date_period = payload.transaction_date
     for key in ("date_fact", "date_period", "amount", "direction", "currency", "description", "counterparty", "status"):
         value = getattr(payload, key)
         if value is not None: setattr(tx, key, value)
