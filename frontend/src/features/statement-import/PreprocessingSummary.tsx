@@ -1,14 +1,12 @@
 import { Copy, FileCheck2, HelpCircle, SearchCheck, TriangleAlert } from "lucide-react"
-import type { ImportBatch, ImportBatchSummary, ImportQuickFilter } from "../../types/import"
+import type { ImportBatchSummary, ImportQuickFilter } from "../../types/import"
 
 interface PreprocessingSummaryProps {
-  batch: ImportBatch
   summary: ImportBatchSummary
   onSelectFilter: (filter: ImportQuickFilter) => void
 }
 
 export default function PreprocessingSummary({
-  batch,
   summary,
   onSelectFilter,
 }: PreprocessingSummaryProps) {
@@ -16,14 +14,6 @@ export default function PreprocessingSummary({
 
   return (
     <section className="operation-review__preproc-wrap" aria-label="Предварительная обработка выписки">
-      {batch.sourceMode === "demo_preview" && (
-        <div className="operation-review__context-bar">
-          <span className="operation-review__context-chip operation-review__context-chip--note">
-            XLSX предпросмотр: полный парсинг книги выполняет сервер при интеграции
-          </span>
-        </div>
-      )}
-
       <div className="operation-review__preproc">
         <div className="operation-review__preproc-card">
           <span className="operation-review__preproc-icon">

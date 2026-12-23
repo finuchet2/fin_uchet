@@ -686,7 +686,6 @@ export default function BankStatementReview({
           </header>
 
           <PreprocessingSummary
-            batch={batch}
             summary={summary}
             onSelectFilter={setFilter}
           />

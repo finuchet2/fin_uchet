@@ -607,9 +607,10 @@ export function classifyRawRow(
     )
     reviewReasons.push("Уточните назначение снятия наличных перед включением в отчёты")
   } else if (
-    combinedText.includes("перевод физлицу") ||
-    combinedText.includes("сбп") ||
-    combinedText.includes("на карту физ")
+    row.direction === "debit" &&
+    (combinedText.includes("перевод физлицу") ||
+      combinedText.includes("сбп") ||
+      combinedText.includes("на карту физ"))
   ) {
     type = "Перевод физлицу"
     amountKind = "expense"
@@ -630,11 +631,12 @@ export function classifyRawRow(
     )
     reviewReasons.push("Уточните назначение перевода физлицу")
   } else if (
-    combinedText.includes("комиссия") ||
-    combinedText.includes("обслуживание счет") ||
-    combinedText.includes("обслуживание расч") ||
-    combinedText.includes("рко") ||
-    combinedText.includes("эквайринг")
+    row.direction === "debit" &&
+    (combinedText.includes("комиссия") ||
+      combinedText.includes("обслуживание счет") ||
+      combinedText.includes("обслуживание расч") ||
+      combinedText.includes("рко") ||
+      combinedText.includes("эквайринг"))
   ) {
     type = "Банковская комиссия"
     amountKind = "expense"
@@ -708,14 +710,14 @@ export function classifyRawRow(
     ownership = "Бизнес"
     ownershipSuggestion = buildSuggestion(ownership, 91, "Возврат по заказу клиента", "rule")
   } else if (
-    combinedText.includes("пятерочк") ||
-    combinedText.includes("магнит") ||
-    combinedText.includes("вкусвилл") ||
-    combinedText.includes("перекресток") ||
-    combinedText.includes("аптека") ||
-    combinedText.includes("кофейн") ||
-    combinedText.includes("продукты") ||
-    combinedText.includes("кино")
+    row.direction === "debit" &&
+    (combinedText.includes("пятерочк") ||
+      combinedText.includes("магнит") ||
+      combinedText.includes("вкусвилл") ||
+      combinedText.includes("перекресток") ||
+      combinedText.includes("аптека") ||
+      combinedText.includes("продукты") ||
+      combinedText.includes("кино"))
   ) {
     type = "Личный расход"
     amountKind = "expense"
@@ -1200,250 +1202,6 @@ export async function parseLocalCsvBatch(params: {
     periodEnd: params.periodEnd || summary.detectedPeriodEnd || "",
     uploadedAt: new Date().toISOString(),
     sourceMode: "local_csv",
-    summary,
-    operations: withDuplicates,
-  }
-}
-
-export function buildSampleBatchForOfflineXlsx(params: {
-  file: File
-  account?: BankAccount
-  periodStart?: string
-  periodEnd?: string
-  projects: ImportProjectOption[]
-  categories: ImportCategoryBuckets
-  existingOperations: ExistingLedgerOperation[]
-}): ImportBatch {
-  const account = params.account ?? DEFAULT_BANK_ACCOUNTS[0]
-  const batchId = `batch-${Date.now()}`
-  const isPersonalAccount = account.accountType === "personal"
-
-  const rawRows: RawStatementRow[] = [
-    {
-      rowIndex: 1,
-      dateFact: "18.11.2026",
-      amount: 124800,
-      direction: "debit",
-      counterparty: "ООО «Вектор Трейд»",
-      purpose: "Оплата по счёту № ВТ-1847 за закупку товаров и аксессуаров",
-      externalId: "DOC-8471",
-      currency: "RUB",
-      missingFields: [],
-    },
-    {
-      rowIndex: 2,
-      dateFact: "17.11.2026",
-      amount: 1490,
-      direction: "debit",
-      counterparty: "АО «Т-Банк»",
-      purpose: "Комиссия за обслуживание расчётного счёта",
-      externalId: "DOC-8460",
-      currency: "RUB",
-      missingFields: [],
-    },
-    {
-      rowIndex: 3,
-      dateFact: "17.11.2026",
-      amount: 386400,
-      direction: "credit",
-      counterparty: "ООО «Вайлдберриз»",
-      purpose: "Выплата за реализованные товары ПВЗ Wildberries, отчёт № 48391",
-      externalId: "DOC-8455",
-      currency: "RUB",
-      missingFields: [],
-    },
-    {
-      rowIndex: 4,
-      dateFact: "16.11.2026",
-      amount: 68000,
-      direction: "debit",
-      counterparty: "ООО «Складские решения»",
-      purpose: "Аренда помещения за ноябрь 2026 года",
-      externalId: "DOC-8442",
-      currency: "RUB",
-      missingFields: [],
-    },
-    {
-      rowIndex: 5,
-      dateFact: "15.11.2026",
-      amount: 32750,
-      direction: "debit",
-      counterparty: "ООО «Курьерская служба 24»",
-      purpose: "Доставка заказов покупателям Ozon, реестр № 11-15/204",
-      externalId: "DOC-8431",
-      currency: "RUB",
-      missingFields: [],
-    },
-    {
-      rowIndex: 6,
-      dateFact: "15.11.2026",
-      amount: 32750,
-      direction: "debit",
-      counterparty: "ООО «Курьерская служба 24»",
-      purpose: "Оплата доставки заказов по реестру № 11-15/204",
-      externalId: "DOC-8432",
-      currency: "RUB",
-      missingFields: [],
-    },
-    {
-      rowIndex: 7,
-      dateFact: "14.11.2026",
-      amount: 24800,
-      direction: "debit",
-      counterparty: "ФНС России",
-      purpose: "Единый налоговый платёж УСН 6% за III квартал 2026 года",
-      externalId: "DOC-8419",
-      currency: "RUB",
-      missingFields: [],
-    },
-    {
-      rowIndex: 8,
-      dateFact: "13.11.2026",
-      amount: 100000,
-      direction: "debit",
-      counterparty: "Перевод между счетами",
-      purpose: "Перевод между собственными счетами на накопительный счёт •• 2841",
-      externalId: "DOC-8408",
-      currency: "RUB",
-      missingFields: [],
-    },
-    {
-      rowIndex: 9,
-      dateFact: "12.11.2026",
-      amount: 8350,
-      direction: "credit",
-      counterparty: "ООО «ПакСнаб Поволжье»",
-      purpose: "Возврат оплаты за недопоставленную упаковку по накладной 9082",
-      externalId: "DOC-8394",
-      currency: "RUB",
-      missingFields: [],
-    },
-    {
-      rowIndex: 10,
-      dateFact: "11.11.2026",
-      amount: 4290,
-      direction: "debit",
-      counterparty: "ООО «Связь для бизнеса»",
-      purpose: "Интернет для офиса и ПВЗ за ноябрь",
-      externalId: "DOC-8380",
-      currency: "RUB",
-      missingFields: [],
-    },
-    {
-      rowIndex: 11,
-      dateFact: "10.11.2026",
-      amount: 8000,
-      direction: "debit",
-      counterparty: "Магазин упаковки «ПакетМаркет»",
-      purpose: "Закупка коробок и скотча для заказов интернет-магазина",
-      externalId: "DOC-8372",
-      currency: "RUB",
-      missingFields: [],
-    },
-    {
-      rowIndex: 12,
-      dateFact: "09.11.2026",
-      amount: 3420,
-      direction: "debit",
-      counterparty: "Пятёрочка",
-      purpose: "Покупка продуктов картой",
-      externalId: "DOC-8361",
-      currency: "RUB",
-      missingFields: [],
-    },
-    {
-      rowIndex: 13,
-      dateFact: "08.11.2026",
-      amount: 10000,
-      direction: "debit",
-      counterparty: "Банкомат № 4092",
-      purpose: "Снятие наличных через банкомат",
-      externalId: "DOC-8348",
-      currency: "RUB",
-      missingFields: [],
-    },
-    {
-      rowIndex: 14,
-      dateFact: "08.11.2026",
-      amount: 45000,
-      direction: "debit",
-      counterparty: "ООО «ТехноПром Групп»",
-      purpose: "Аванс по договору № ТП-809 за оборудование",
-      externalId: "DOC-8340",
-      currency: "RUB",
-      missingFields: [],
-    },
-    {
-      rowIndex: 15,
-      dateFact: "17.11.2026",
-      amount: 1490,
-      direction: "debit",
-      counterparty: "АО «Т-Банк»",
-      purpose: "Комиссия за обслуживание расчётного счёта",
-      externalId: "DOC-8460",
-      currency: "RUB",
-      missingFields: [],
-    },
-    {
-      rowIndex: 16,
-      dateFact: "07.11.2026",
-      amount: 5200,
-      direction: "debit",
-      counterparty: "Контрагент не указан",
-      purpose: "Перевод по счёту без детализации",
-      externalId: "DOC-8315",
-      currency: "RUB",
-      missingFields: ["counterparty"],
-    },
-  ]
-
-  const classified = rawRows.map((row) => {
-    const operation = classifyRawRow(row, {
-      batchId,
-      account,
-      projects: params.projects,
-      categories: params.categories,
-      existingOperations: params.existingOperations,
-    })
-
-    if (row.rowIndex === 11 && !isPersonalAccount) {
-      return {
-        ...operation,
-        paidByPersonalFunds: true,
-        suggestions: {
-          ...operation.suggestions,
-          ownership: buildSuggestion(
-            "Бизнес",
-            76,
-            "Покупка похожа на бизнес-расход, проверьте источник оплаты (личная карта или счёт)",
-            "llm",
-          ),
-        },
-        reviewReasons: [
-          ...operation.reviewReasons,
-          "Уточните, оплачена ли покупка личными средствами",
-        ],
-      }
-    }
-
-    return operation
-  })
-
-  const withDuplicates = detectDuplicates(classified, params.existingOperations)
-  const summary = computeBatchSummary(withDuplicates)
-
-  return {
-    id: batchId,
-    fileName: params.file.name,
-    fileSize: params.file.size,
-    fileFormat: "xlsx",
-    accountId: account.id,
-    accountName: account.name,
-    accountType: account.accountType,
-    periodStart: params.periodStart || summary.detectedPeriodStart || "",
-    periodEnd: params.periodEnd || summary.detectedPeriodEnd || "",
-    uploadedAt: new Date().toISOString(),
-    sourceMode: "demo_preview",
     summary,
     operations: withDuplicates,
   }

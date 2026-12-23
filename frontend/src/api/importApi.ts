@@ -1,7 +1,6 @@
 import { apiRequest } from "./client"
 import { API_ENDPOINTS } from "./endpoints"
 import {
-  buildSampleBatchForOfflineXlsx,
   computeBatchSummary,
   parseLocalCsvBatch,
 } from "../services/statementParser"
@@ -166,8 +165,8 @@ export interface UploadStatementParams {
 
 export function isRemoteImportEnabled(): boolean {
   return (
-    typeof import.meta !== "undefined" &&
-    import.meta.env?.VITE_USE_IMPORT_API === "true"
+    typeof import.meta === "undefined" ||
+    import.meta.env?.VITE_USE_IMPORT_API !== "false"
   )
 }
 
@@ -380,7 +379,9 @@ export const importApi = {
       return parseLocalCsvBatch(params)
     }
 
-    return buildSampleBatchForOfflineXlsx(params)
+    throw new Error(
+      "Импорт XLSX-выписок выполняется только на сервере. Включите серверный импорт (VITE_USE_IMPORT_API).",
+    )
   },
 
   async updateOperation(

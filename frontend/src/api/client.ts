@@ -39,7 +39,7 @@ export function getErrorMessage(cause: unknown, fallback: string): string {
   return fallback
 }
 
-const DEFAULT_BASE_URL = "http://localhost:8000"
+const DEFAULT_BASE_URL = "http://localhost:8000/api"
 
 export const API_BASE_URL =
   (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_URL) || DEFAULT_BASE_URL

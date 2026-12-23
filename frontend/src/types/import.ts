@@ -225,7 +225,7 @@ export interface ImportBatch {
   periodStart: string
   periodEnd: string
   uploadedAt: string
-  sourceMode: "api" | "local_csv" | "demo_preview"
+  sourceMode: "api" | "local_csv"
   summary: ImportBatchSummary
   operations: ImportedOperation[]
 }
