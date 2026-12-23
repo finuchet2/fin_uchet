@@ -34,7 +34,7 @@ import type {
 import CustomSelect from "./CustomSelect";
 import TruncatedValue from "./TruncatedValue";
 import { currencyTruncationThreshold, formatThresholdCurrency } from "./currency";
-import { apiRequest } from "./api/client";
+import { apiRequest, getErrorMessage } from "./api/client";
 import { financeApi, type ApiCategory, type ApiProject, type ApiTransaction, type ApiTransactionType } from "./api/financeApi";
 import type { LedgerOperationInput } from "./types/import";
 
@@ -953,6 +953,7 @@ type Operation = {
   id: string;
   type: OperationType;
   category: string;
+  categoryId?: number;
   project: string;
   date: string;
   periodDate: string;
@@ -983,6 +984,7 @@ function fromApiTransaction(row: ApiTransaction, projects: ApiProject[], categor
     id: String(row.id),
     type: row.type === "INCOME" ? "income" : row.type === "TAX" ? "tax" : "expense",
     category: category?.name ?? "Без категории",
+    categoryId: row.category_id,
     project: project?.name ?? "Неизвестный проект",
     date: apiDateToUiDate(row.date_fact),
     periodDate: apiDateToUiDate(row.date_period),
@@ -1772,12 +1774,38 @@ function OperationDrawer({ operation, projects, categories, apiCategories, onClo
   const overlayMouseDownRef = useRef(false);
   const inlineModalMouseDownRef = useRef(false);
 
+  const [projectApiCategories, setProjectApiCategories] = useState<ApiCategory[] | null>(null);
   const selectedProjectId = Number(activeProjects.find((item) => item.name === project)?.id ?? 0);
-  const scopedCategoryNames = apiCategories
-    .filter((item) => item.is_active && item.type === (type === "income" ? "INCOME" : type === "tax" ? "TAX" : "EXPENSE")
-      && (item.project_id === selectedProjectId || item.project_id == null))
-    .map((item) => item.name);
-  const availableCategoryNames = Array.from(new Set(scopedCategoryNames));
+  useEffect(() => {
+    if (!selectedProjectId) {
+      setProjectApiCategories(null);
+      return;
+    }
+    let cancelled = false;
+    setProjectApiCategories(null);
+    financeApi
+      .getCategories(selectedProjectId, false)
+      .then((rows) => {
+        if (!cancelled) setProjectApiCategories(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setProjectApiCategories(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedProjectId]);
+
+  const apiType = type === "income" ? "INCOME" : type === "tax" ? "TAX" : "EXPENSE";
+  const scopedCategories = projectApiCategories
+    ? projectApiCategories.filter((item) => item.is_active && item.type === apiType)
+    : apiCategories.filter(
+        (item) =>
+          item.is_active &&
+          item.type === apiType &&
+          (item.project_id === selectedProjectId || item.project_id == null),
+      );
+  const availableCategoryNames = Array.from(new Set(scopedCategories.map((item) => item.name)));
   const typeCategories = operation?.type === type && !availableCategoryNames.includes(operation.category)
     ? [operation.category, ...availableCategoryNames]
     : availableCategoryNames;
@@ -1805,7 +1833,7 @@ function OperationDrawer({ operation, projects, categories, apiCategories, onClo
         : "",
       category: category ? "" : "Выберите категорию",
       factDate: factDate ? (isValidDateInput(factDate) ? "" : "Введите корректную дату факта в формате ДД.ММ.ГГГГ") : "Укажите дату факта",
-      periodDate: periodDate ? (isValidDateInput(periodDate) ? "" : "Введите корректную дату периода в формате ДД.ММ.ГГГГ") : "Укажите дату периода",
+      periodDate: periodDate ? (isValidDateInput(periodDate) ? "" : "Введите корректную дату начисления в формате ДД.ММ.ГГГГ") : "Укажите дату начисления",
     };
     const numeric = parseFloat(amount.replace(",", "."));
     if (!nextFieldErrors.amount && (!Number.isFinite(numeric) || numeric <= 0)) {
@@ -1818,10 +1846,20 @@ function OperationDrawer({ operation, projects, categories, apiCategories, onClo
       setError("Выберите проект или создайте новый");
       return;
     }
+    const normalizedCategory = category.trim().toLocaleLowerCase();
+    const matchedScopedCategory = scopedCategories.find(
+      (item) => item.name.toLocaleLowerCase() === normalizedCategory,
+    );
+    const resolvedCategoryId =
+      matchedScopedCategory?.id ??
+      (operation?.type === type && operation.category === category && operation.categoryId != null
+        ? operation.categoryId
+        : undefined);
     const op: Operation = {
       id: operation?.id ?? "o-" + Date.now(),
       type,
       category,
+      ...(resolvedCategoryId != null ? { categoryId: resolvedCategoryId } : {}),
       project,
       date: factDate,
       periodDate,
@@ -1829,9 +1867,15 @@ function OperationDrawer({ operation, projects, categories, apiCategories, onClo
       amount: type === "income" ? numeric : -numeric,
       ...(operation?.paidByPersonalFunds ? { paidByPersonalFunds: true } : {}),
     };
+    setError("");
     setSaving(true);
-    try { await onSaved(op); }
-    finally { setSaving(false); }
+    try {
+      await onSaved(op);
+    } catch (cause) {
+      setError(getErrorMessage(cause, "Не удалось сохранить операцию"));
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleCreateProject = async () => {
@@ -2999,8 +3043,17 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
     const type = toApiTransactionType(operation.type);
     const normalizedName = operation.category.trim().toLocaleLowerCase();
     let category =
+      (operation.categoryId != null
+        ? apiCategories.find((item) => item.id === operation.categoryId && item.type === type && item.is_active)
+        : undefined) ??
       apiCategories.find((item) => item.project_id === projectId && item.name.toLocaleLowerCase() === normalizedName && item.type === type && item.is_active) ??
-      apiCategories.find((item) => item.project_id == null && item.name.toLocaleLowerCase() === normalizedName && item.type === type && item.is_active);
+      apiCategories.find((item) => item.project_id == null && item.name.toLocaleLowerCase() === normalizedName && item.type === type && item.is_active) ??
+      (operation.categoryId != null
+        ? apiCategories.find((item) => item.id === operation.categoryId && item.type === type)
+        : undefined) ??
+      apiCategories.find((item) => item.project_id === projectId && item.name.toLocaleLowerCase() === normalizedName && item.type === type) ??
+      apiCategories.find((item) => item.project_id == null && item.name.toLocaleLowerCase() === normalizedName && item.type === type) ??
+      apiCategories.find((item) => item.name.toLocaleLowerCase() === normalizedName && item.type === type);
     if (!category) {
       category = await financeApi.createCategory({ name: operation.category.trim(), type, is_active: true });
       setApiCategories((items) => [...items, category!]);
@@ -3290,11 +3343,12 @@ function AppDestination({ navigate }: { navigate: (screen: Screen) => void }) {
               } catch (cause) {
                 showOpNotice(
                   {
-                    text: cause instanceof Error ? cause.message : "Не удалось сохранить операцию в базе данных",
+                    text: getErrorMessage(cause, "Не удалось сохранить операцию в базе данных"),
                     isError: true,
                   },
                   5000,
                 );
+                throw cause;
               }
             }}
             onCreateProject={createProject}
