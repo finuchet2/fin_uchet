@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from io import BytesIO
+from io import BytesIO, StringIO
 import re
 from typing import Any
 import pandas as pd
@@ -11,8 +11,11 @@ COLUMN_ALIASES: dict[str, list[str]] = {
     "transaction_date": [
         "дата",
         "дата операции",
+        "дата платежа",
+        "дата списания",
         "дата проводки",
         "date",
+        "date_fact",
         "transaction_date",
     ],
     "date_period": [
@@ -24,11 +27,17 @@ COLUMN_ALIASES: dict[str, list[str]] = {
     "amount": [
         "сумма",
         "сумма операции",
+        "сумма платежа",
         "amount",
+        "sum",
         "value",
     ],
     "debit": [
         "списание",
+        "сумма списания",
+        "сумма расхода",
+        "списание со счета",
+        "списание со счёта",
         "расход",
         "дебет",
         "списания",
@@ -37,6 +46,11 @@ COLUMN_ALIASES: dict[str, list[str]] = {
     ],
     "credit": [
         "поступление",
+        "сумма поступления",
+        "сумма прихода",
+        "зачисление",
+        "поступление на счет",
+        "поступление на счёт",
         "приход",
         "кредит",
         "поступления",
@@ -46,6 +60,7 @@ COLUMN_ALIASES: dict[str, list[str]] = {
     "direction": [
         "направление",
         "направление движения",
+        "вид операции",
         "тип операции",
         "direction",
     ],
@@ -54,15 +69,21 @@ COLUMN_ALIASES: dict[str, list[str]] = {
         "назначение",
         "описание",
         "детали платежа",
+        "основание платежа",
+        "комментарий",
         "comment",
         "description",
+        "purpose",
     ],
     "counterparty": [
         "контрагент",
+        "наименование контрагента",
+        "контрагент (получатель/плательщик)",
         "получатель",
         "плательщик",
         "получатель / плательщик",
         "counterparty",
+        "merchant",
     ],
     "account_id": [
         "счёт",
@@ -77,9 +98,11 @@ COLUMN_ALIASES: dict[str, list[str]] = {
     "external_id": [
         "идентификатор",
         "идентификатор операции",
+        "номер документа",
         "id операции",
         "референс",
         "external_id",
+        "doc_id",
         "id",
     ],
     "currency": [
@@ -100,33 +123,185 @@ def detect_file_format(filename: str) -> str:
     raise ValueError("Поддерживаются только файлы форматов CSV и XLSX.")
 
 
+def _has_core_columns(col_map: dict[str, str]) -> bool:
+    return "transaction_date" in col_map and (
+        "amount" in col_map or "debit" in col_map or "credit" in col_map
+    )
+
+
+def _decode_csv_bytes(file_bytes: bytes) -> str:
+    for encoding in ("utf-8-sig", "utf-8", "cp1251"):
+        try:
+            return file_bytes.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return file_bytes.decode("utf-8", errors="replace")
+
+
+def _dedupe_headers(raw_headers: list[Any]) -> list[str]:
+    counts: dict[str, int] = {}
+    result: list[str] = []
+    for idx, raw in enumerate(raw_headers):
+        if raw is None or (isinstance(raw, float) and pd.isna(raw)) or pd.isna(raw):
+            base = f"col_{idx}"
+        else:
+            text = re.sub(r"\s+", " ", str(raw).strip())
+            base = text if text else f"col_{idx}"
+        count = counts.get(base, 0) + 1
+        counts[base] = count
+        result.append(base if count == 1 else f"{base}__{count}")
+    return result
+
+
+def _promote_header_row(raw_df: pd.DataFrame, max_scan_rows: int = 30) -> pd.DataFrame:
+    if raw_df.empty:
+        return raw_df
+    limit = min(max_scan_rows, len(raw_df))
+    best_idx = 0
+    best_score = -1
+
+    for idx in range(limit):
+        headers = _dedupe_headers(raw_df.iloc[idx].tolist())
+        candidate_map = map_columns(pd.DataFrame(columns=headers))
+        if _has_core_columns(candidate_map):
+            best_idx = idx
+            best_score = len(candidate_map)
+            break
+        if len(candidate_map) >= 2 and len(candidate_map) > best_score:
+            best_idx = idx
+            best_score = len(candidate_map)
+
+    if best_score < 2 and not _has_core_columns(
+        map_columns(pd.DataFrame(columns=_dedupe_headers(raw_df.iloc[0].tolist())))
+    ):
+        best_idx = 0
+
+    headers = _dedupe_headers(raw_df.iloc[best_idx].tolist())
+    body = raw_df.iloc[best_idx + 1 :].copy()
+    body.columns = headers
+    return body.reset_index(drop=True)
+
+
+def _find_csv_header_line(text: str, max_scan_lines: int = 30) -> tuple[int, str] | None:
+    lines = [line for line in text.splitlines() if line.strip()]
+    limit = min(max_scan_lines, len(lines))
+    for line_idx in range(limit):
+        line = lines[line_idx]
+        for sep in (";", ",", "\t"):
+            parts = [part.strip().strip('"').strip() for part in line.split(sep)]
+            if len(parts) < 2:
+                continue
+            headers = _dedupe_headers(parts)
+            candidate_map = map_columns(pd.DataFrame(columns=headers))
+            if _has_core_columns(candidate_map):
+                return line_idx, sep
+    return None
+
+
 def load_dataframe(file_bytes: bytes, file_format: str, default_account_id: str | None = None, default_currency: str = "RUB") -> pd.DataFrame:
     if file_format == "csv":
         if is_bank_export(file_bytes):
             return parse_bank_export_dataframe(file_bytes, default_account_id, default_currency)
+        text = _decode_csv_bytes(file_bytes)
+        df: pd.DataFrame | None = None
         for encoding in ("utf-8-sig", "utf-8", "cp1251"):
             try:
-                return pd.read_csv(BytesIO(file_bytes), encoding=encoding, sep=None, engine="python")
+                df = pd.read_csv(BytesIO(file_bytes), encoding=encoding, sep=None, engine="python")
+                break
             except UnicodeDecodeError:
                 continue
-        return pd.read_csv(BytesIO(file_bytes), encoding="utf-8", errors="replace", sep=None, engine="python")
+            except pd.errors.ParserError:
+                df = None
+                break
+        if df is None:
+            try:
+                df = pd.read_csv(StringIO(text), sep=None, engine="python")
+            except pd.errors.ParserError:
+                df = None
+
+        if df is not None and _has_core_columns(map_columns(df)):
+            df.columns = _dedupe_headers(list(df.columns))
+            return df
+
+        header_hit = _find_csv_header_line(text)
+        if header_hit is not None:
+            header_line_idx, sep = header_hit
+            lines = [line for line in text.splitlines() if line.strip()]
+            rebuilt = "\n".join(lines[header_line_idx:])
+            parsed_df = pd.read_csv(StringIO(rebuilt), sep=sep, engine="python")
+            parsed_df.columns = _dedupe_headers(list(parsed_df.columns))
+            return parsed_df
+
+        if df is not None:
+            combined_rows = pd.concat(
+                [pd.DataFrame([list(df.columns)]), df.set_axis(range(df.shape[1]), axis=1)],
+                ignore_index=True,
+            )
+            promoted = _promote_header_row(combined_rows)
+            if _has_core_columns(map_columns(promoted)):
+                return promoted
+            df.columns = _dedupe_headers(list(df.columns))
+            return df
+
+        return pd.read_csv(StringIO(text), sep=";", engine="python")
     if file_format == "xlsx":
-        return pd.read_excel(BytesIO(file_bytes), engine="openpyxl")
+        raw_df = pd.read_excel(BytesIO(file_bytes), engine="openpyxl", header=None)
+        return _promote_header_row(raw_df)
     raise ValueError("Неподдерживаемый формат файла.")
 
 
 def _normalize_col_name(col: Any) -> str:
-    return re.sub(r"\s+", " ", str(col or "").strip().lower())
+    cleaned = str(col or "").strip().lower().replace("ё", "е")
+    cleaned = cleaned.strip('"').strip("'").strip("«»")
+    return re.sub(r"\s+", " ", cleaned)
 
 
 def map_columns(df: pd.DataFrame) -> dict[str, str]:
-    normalized_existing = {_normalize_col_name(col): col for col in df.columns}
+    normalized_pairs = [(col, _normalize_col_name(col)) for col in df.columns]
     mapping: dict[str, str] = {}
+    used_cols: set[Any] = set()
+
+    # Pass 1: exact match across all fields
     for target_field, aliases in COLUMN_ALIASES.items():
-        for alias in aliases:
-            if alias in normalized_existing:
-                mapping[target_field] = normalized_existing[alias]
+        norm_aliases = [alias.replace("ё", "е") for alias in aliases]
+        for alias in norm_aliases:
+            matched_col = next(
+                (col for col, norm_name in normalized_pairs if col not in used_cols and norm_name == alias),
+                None,
+            )
+            if matched_col is not None:
+                mapping[target_field] = matched_col
+                used_cols.add(matched_col)
                 break
+
+    # Pass 2: partial substring match (debit/credit before amount so "сумма списания" isn't stolen)
+    partial_order = [
+        "debit",
+        "credit",
+        "transaction_date",
+        "date_period",
+        "amount",
+        "direction",
+        "description",
+        "counterparty",
+        "account_id",
+        "external_id",
+        "currency",
+    ]
+    for target_field in partial_order:
+        if target_field in mapping:
+            continue
+        norm_aliases = [alias.replace("ё", "е") for alias in COLUMN_ALIASES[target_field] if len(alias) >= 4]
+        for alias in norm_aliases:
+            matched_col = next(
+                (col for col, norm_name in normalized_pairs if col not in used_cols and alias in norm_name),
+                None,
+            )
+            if matched_col is not None:
+                mapping[target_field] = matched_col
+                used_cols.add(matched_col)
+                break
+
     return mapping
 
 

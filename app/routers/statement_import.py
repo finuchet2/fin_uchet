@@ -7,7 +7,12 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.deps import get_current_user
 from app.models import User, BusinessProject, Category, ImportBatch, ImportedTransaction, Transaction, TransactionRule, TransactionSuggestion, TransactionType
-from app.statement_classifier import resolve_category_id
+from app.statement_classifier import (
+    PLACEHOLDER_CATEGORIES,
+    PLACEHOLDER_PROJECTS,
+    resolve_category_id,
+    resolve_project_id,
+)
 from app.statement_importer import parse_and_validate_statement
 from app.statement_storage import save_import_batch_to_staging
 
@@ -38,6 +43,15 @@ class ConfirmBatchRequest(BaseModel):
     confirmed_ids: list[int] | None = None
     excluded_ids: list[int] | None = None
     corrections: list[dict] | None = None
+
+def _clean_placeholder(val: str | None, placeholders: set[str]) -> str | None:
+    if val is None:
+        return None
+    cleaned = " ".join(str(val).strip().split())
+    if not cleaned or cleaned.lower() in placeholders:
+        return None
+    return cleaned
+
 
 def owned_batch(db: Session, batch_id: int, user_id: int):
     batch = db.query(ImportBatch).filter_by(id=batch_id, user_id=user_id).first()
@@ -155,10 +169,10 @@ def update_imported_transaction(transaction_id: int, payload: TransactionUpdateR
             "LOAN_RECEIPT":"loan_received", "LOAN_REPAYMENT":"loan_repayment", "UNDEFINED":"undefined"}
         normalized_type = code_to_type.get(payload.operation_type, payload.operation_type.lower())
         tx.operation_type = normalized_type; sug.operation_type = normalized_type
-    if payload.category_id is not None: sug.category_id = str(payload.category_id)
-    if payload.category_name is not None: sug.category_id = payload.category_name
-    if payload.project_id is not None: sug.project_id = str(payload.project_id)
-    if payload.project_name is not None: sug.project_id = payload.project_name
+    if payload.category_id is not None: sug.category_id = _clean_placeholder(str(payload.category_id), PLACEHOLDER_CATEGORIES)
+    if payload.category_name is not None: sug.category_id = _clean_placeholder(payload.category_name, PLACEHOLDER_CATEGORIES)
+    if payload.project_id is not None: sug.project_id = _clean_placeholder(str(payload.project_id), PLACEHOLDER_PROJECTS)
+    if payload.project_name is not None: sug.project_id = _clean_placeholder(payload.project_name, PLACEHOLDER_PROJECTS)
     if payload.business_status is not None: sug.business_status = payload.business_status.lower() if payload.business_status in {"BUSINESS", "PERSONAL", "UNKNOWN"} else payload.business_status
     if payload.duplicate_resolved == "skipped":
         tx.status = "excluded"
@@ -191,18 +205,35 @@ def confirm_import_batch(batch_id: int, payload: ConfirmBatchRequest | None = No
     if payload and payload.excluded_ids:
         db.query(ImportedTransaction).filter(ImportedTransaction.import_batch_id == batch_id,
             ImportedTransaction.id.in_(payload.excluded_ids)).update({ImportedTransaction.status: "excluded"}, synchronize_session=False)
-    confirmed = skipped = imported_to_ledger = 0
+    active_projects = db.query(BusinessProject).filter_by(user_id=user.id, is_active=True).all()
+    confirmed = skipped_duplicates = unclassified = imported_to_ledger = 0
+    confirmed_tx_ids: list[str] = []
     for tx in query.all():
-        if tx.status in {"invalid", "excluded", "duplicate", "possible_duplicate", "confirmed"}:
-            skipped += 1; continue
         sug = db.query(TransactionSuggestion).filter_by(imported_transaction_id=tx.id).first()
+        if tx.status == "duplicate":
+            skipped_duplicates += 1
+            continue
+        if tx.status == "possible_duplicate":
+            explicitly_approved = selected_ids is not None or (sug is not None and sug.user_decision == "approved")
+            if not explicitly_approved:
+                skipped_duplicates += 1
+                continue
+        elif tx.status in {"invalid", "excluded", "confirmed"}:
+            if tx.status == "invalid":
+                unclassified += 1
+            continue
         op = ((sug.operation_type if sug else None) or tx.operation_type or "").lower()
         op = {"business_income":"income", "business_expense":"expense", "personal_expense":"expense",
               "internal_transfer":"transfer", "supplier_refund":"supplier_refund", "customer_refund":"customer_refund",
               "bank_fee":"bank_fee", "tax_payment":"tax_payment", "cash_withdrawal":"cash_withdrawal",
               "loan_receipt":"loan_received", "loan_repayment":"loan_repayment"}.get(op, op)
-        if op == "transfer":
-            tx.status = "confirmed"; tx.confirmed_at = datetime.datetime.now(datetime.timezone.utc); confirmed += 1
+        if op == "transfer" or (sug is not None and sug.business_status == "personal"):
+            tx.status = "confirmed"
+            tx.confirmed_at = datetime.datetime.now(datetime.timezone.utc)
+            if sug is not None:
+                sug.user_decision = "approved"
+            confirmed += 1
+            confirmed_tx_ids.append(str(tx.id))
             continue
         if op in {"income", "supplier_refund", "loan_received"} or (not op and tx.direction == "income"):
             kind = TransactionType.INCOME
@@ -211,41 +242,66 @@ def confirm_import_batch(batch_id: int, payload: ConfirmBatchRequest | None = No
         elif op in {"expense", "customer_refund", "bank_fee", "loan_repayment", "cash_withdrawal"} or (not op and tx.direction == "expense"):
             kind = TransactionType.EXPENSE
         else:
-            skipped += 1; continue
+            unclassified += 1
+            continue
         cat_id = None
         if sug and sug.category_id:
             cat_id = resolve_category_id(db, str(sug.category_id), op, user.id)
         if not cat_id:
-            skipped += 1; continue
+            unclassified += 1
+            continue
         category = db.query(Category).filter(Category.id == cat_id, Category.type == kind,
             ((Category.user_id == user.id) | (Category.user_id.is_(None)))).first()
         if not category:
-            skipped += 1; continue
+            unclassified += 1
+            continue
         project_id = None
         if sug and sug.project_id:
-            try: project_id = int(str(sug.project_id))
-            except ValueError:
-                project = db.query(BusinessProject).filter_by(user_id=user.id, name=str(sug.project_id)).first()
-                project_id = project.id if project else None
+            project_id = resolve_project_id(db, sug.project_id, user.id)
+        if project_id is None and len(active_projects) == 1:
+            project_id = active_projects[0].id
         if not project_id or not db.query(BusinessProject.id).filter_by(id=project_id, user_id=user.id).first():
-            skipped += 1; continue
+            unclassified += 1
+            continue
         fact = tx.date_fact or tx.transaction_date
         period = tx.date_period or fact
         if fact is None or period is None or tx.amount is None or Decimal(str(tx.amount)) <= 0:
-            skipped += 1; continue
+            unclassified += 1
+            continue
         db.add(Transaction(user_id=user.id, project_id=project_id, category_id=cat_id, type=kind,
             amount=Decimal(str(tx.amount)).copy_abs(), date_fact=fact, date_period=period,
             comment=(tx.description or tx.counterparty or "")[:255] or None))
-        tx.status = "confirmed"; tx.confirmed_at = datetime.datetime.now(datetime.timezone.utc)
-        if sug: sug.user_decision = "approved"
-        confirmed += 1; imported_to_ledger += 1
-    batch.status = "confirmed"
+        tx.status = "confirmed"
+        tx.confirmed_at = datetime.datetime.now(datetime.timezone.utc)
+        if sug:
+            sug.user_decision = "approved"
+        confirmed += 1
+        imported_to_ledger += 1
+        confirmed_tx_ids.append(str(tx.id))
+    db.flush()
+    pending_review_count = (
+        db.query(ImportedTransaction.id)
+        .filter(
+            ImportedTransaction.import_batch_id == batch_id,
+            ImportedTransaction.status.in_(("pending_review", "possible_duplicate")),
+        )
+        .count()
+    )
+    if pending_review_count == 0:
+        batch.status = "confirmed"
+    elif confirmed > 0:
+        batch.status = "partially_confirmed"
+    else:
+        batch.status = "staged"
     db.commit()
     return {"batch_id": batch.id, "status": batch.status, "confirmed_count": confirmed,
+            "confirmed_ids": confirmed_tx_ids,
             "imported_to_ledger": imported_to_ledger, "confirmed_non_reportable": max(0, confirmed-imported_to_ledger),
-            "skipped_duplicates": skipped, "unclassified_count": skipped, "pending_review_count": 0,
+            "skipped_duplicates": skipped_duplicates, "unclassified_count": unclassified,
+            "pending_review_count": pending_review_count,
             "excluded_count": len(payload.excluded_ids or []) if payload else 0,
-            "saved_corrections_count": 0, "skipped_count": skipped}
+            "saved_corrections_count": len(payload.corrections or []) if payload else 0,
+            "skipped_count": skipped_duplicates + unclassified}
 
 
 @router.patch("/batches/{batch_id}/transactions/{transaction_id}")
@@ -283,8 +339,8 @@ def bulk_update_batch_transactions(batch_id: int, payload: BulkUpdateRequest,
                 "LOAN_RECEIPT":"loan_received", "LOAN_REPAYMENT":"loan_repayment", "UNDEFINED":"undefined"}
             sug.operation_type = code_to_type.get(patch.operation_type, patch.operation_type.lower())
             tx.operation_type = sug.operation_type
-        if patch.category_name is not None: sug.category_id = patch.category_name
-        if patch.project_name is not None: sug.project_id = patch.project_name
+        if patch.category_name is not None: sug.category_id = _clean_placeholder(patch.category_name, PLACEHOLDER_CATEGORIES)
+        if patch.project_name is not None: sug.project_id = _clean_placeholder(patch.project_name, PLACEHOLDER_PROJECTS)
         if patch.business_status is not None:
             sug.business_status = {"BUSINESS":"business", "PERSONAL":"personal", "UNKNOWN":"undefined"}.get(patch.business_status, patch.business_status)
         if patch.duplicate_resolved == "kept" and tx.status in {"duplicate", "possible_duplicate"}:

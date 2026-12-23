@@ -16,6 +16,7 @@ import {
   IMPORT_OPERATION_TYPES,
   OWNERSHIP_OPTIONS,
   formatRuCurrency,
+  isUncertainValue,
   mapImportedOperationToLedger,
   type ImportBatch,
   type ImportCategoryBuckets,
@@ -565,6 +566,21 @@ export default function BankStatementReview({
       return
     }
 
+    const activeProjectsCount = projects.filter((project) => !project.archived).length
+    const hasIncompleteReportable = newlyConfirmedOps.some((operation) => {
+      if (mapImportedOperationToLedger(operation) === null) return false
+      const missingCategory = isUncertainValue(operation.category) || !operation.category.trim()
+      const missingProject =
+        (operation.project === "Без проекта" || !operation.project.trim()) &&
+        activeProjectsCount !== 1
+      return missingCategory || missingProject
+    })
+
+    if (hasIncompleteReportable) {
+      flashNotice("Укажите проект и категорию для всех подтверждаемых бизнес-операций", "error")
+      return
+    }
+
     const newlyConfirmedIds = newlyConfirmedOps.map((operation) => operation.id)
     const excludedIds = promotedOperations
       .filter((operation) => operation.status === "excluded")
@@ -578,18 +594,19 @@ export default function BankStatementReview({
         excludedIds,
       })
 
-      const ledgerOps = newlyConfirmedOps
+      const confirmedSet = new Set(result.confirmedIds ?? newlyConfirmedIds)
+      const confirmedLedgerOps = newlyConfirmedOps
+        .filter((operation) => confirmedSet.has(operation.id))
         .map(mapImportedOperationToLedger)
         .filter((item): item is LedgerOperationInput => item !== null)
 
-      if (ledgerOps.length > 0) {
-        onImportConfirmed(ledgerOps)
+      if (result.importedToLedger > 0) {
+        onImportConfirmed(confirmedLedgerOps)
       }
 
-      const newlyConfirmedSet = new Set(newlyConfirmedIds)
       setOperations(
         promotedOperations.map((operation) =>
-          newlyConfirmedSet.has(operation.id)
+          confirmedSet.has(operation.id)
             ? { ...operation, importedToLedger: true }
             : operation,
         ),

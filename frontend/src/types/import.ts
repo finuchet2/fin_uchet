@@ -231,6 +231,7 @@ export interface ImportBatch {
 }
 
 export interface ImportConfirmResult {
+  confirmedIds?: string[]
   importedToLedger: number
   confirmedNonReportable: number
   skippedDuplicates: number

@@ -130,6 +130,7 @@ export interface ApiConfirmBatchPayload {
 }
 
 export interface ApiConfirmBatchResponse {
+  confirmed_ids?: string[]
   imported_to_ledger: number
   confirmed_non_reportable: number
   skipped_duplicates: number
@@ -434,6 +435,7 @@ export const importApi = {
       )
 
       return {
+        confirmedIds: response.confirmed_ids,
         importedToLedger: response.imported_to_ledger,
         confirmedNonReportable: response.confirmed_non_reportable,
         skippedDuplicates: response.skipped_duplicates,

@@ -89,6 +89,19 @@ DEFAULT_RULES: list[dict[str, Any]] = [
     },
 ]
 
+PLACEHOLDER_CATEGORIES: set[str] = {
+    "неопределённое",
+    "неопределенное",
+    "без категории",
+    "неопределённая операция",
+    "неопределенная операция",
+}
+PLACEHOLDER_PROJECTS: set[str] = {
+    "без проекта",
+    "неопределённое",
+    "неопределенное",
+}
+
 _GIGACHAT_TOKEN_CACHE: dict[str, Any] = {"token": None, "expires_at": 0}
 
 
@@ -161,7 +174,7 @@ def resolve_project_id(
         return int(project.id) if project is not None else None
 
     clean_name = _norm(project_ref)
-    if not clean_name:
+    if not clean_name or clean_name in PLACEHOLDER_PROJECTS:
         return None
 
     project = query.filter(BusinessProject.name.ilike(clean_name)).order_by(BusinessProject.id.asc()).first()
@@ -191,32 +204,42 @@ def resolve_category_id(
             return None
 
     clean_name = " ".join(str(category_ref).strip().split())
-    if not clean_name:
+    norm_name = _norm(clean_name)
+    if not clean_name or norm_name in PLACEHOLDER_CATEGORIES:
         return None
 
-    existing = (
-        query.filter(Category.name.ilike(clean_name))
-        .order_by(Category.id.asc())
-        .first()
-    )
+    op = _norm(operation_type)
+    if op in {"income", "supplier_refund", "loan_received"}:
+        cat_type: CategoryType | None = CategoryType.INCOME
+    elif op == "tax_payment":
+        cat_type = CategoryType.TAX
+    elif op and op != "undefined":
+        cat_type = CategoryType.EXPENSE
+    else:
+        cat_type = None
+
+    if cat_type is not None:
+        existing = (
+            query.filter(Category.type == cat_type, Category.name.ilike(clean_name))
+            .order_by(Category.id.asc())
+            .first()
+        )
+    else:
+        existing = (
+            query.filter(Category.name.ilike(clean_name))
+            .order_by(Category.id.asc())
+            .first()
+        )
     if existing is not None:
         return int(existing.id)
 
     if not create_if_missing:
         return None
 
-    op = _norm(operation_type)
-    if op in {"income", "supplier_refund", "loan_received"}:
-        cat_type = CategoryType.INCOME
-    elif op == "tax_payment":
-        cat_type = CategoryType.TAX
-    else:
-        cat_type = CategoryType.EXPENSE
-
     new_category = Category(
         user_id=user_id,
         name=clean_name,
-        type=cat_type,
+        type=cat_type or CategoryType.EXPENSE,
         is_system=False,
         is_active=True,
     )
@@ -675,6 +698,10 @@ def build_suggestion_for_record(
         project_ref=project_ref,
         user_id=user_id,
     )
+    if resolved_proj_int is None and len(user_context.get("projects", [])) == 1:
+        resolved_proj_int = user_context["projects"][0]["id"]
+        field_confidences["project"] = 0.74
+        reasons.append("Предложен единственный активный проект.")
 
     if resolved_cat_int is None:
         field_confidences["category"] = None
