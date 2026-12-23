@@ -1729,6 +1729,25 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(47, 112, 183
   gap: 16px;
   padding: 20px 24px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: #9cb4cc #eef4fa;
+}
+.project-wizard__body::-webkit-scrollbar {
+  width: 8px;
+}
+.project-wizard__body::-webkit-scrollbar-track {
+  border-radius: 999px;
+  background: #eef4fa;
+}
+.project-wizard__body::-webkit-scrollbar-thumb {
+  border: 2px solid #eef4fa;
+  border-radius: 999px;
+  background: #9cb4cc;
+}
+.project-wizard__body::-webkit-scrollbar-thumb:hover {
+  background: #5c82ab;
 }
 .project-wizard__lead { margin: 0; color: #5b7085; font-size: 14px; line-height: 1.55; }
 .project-wizard__footer {
@@ -1914,6 +1933,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(47, 112, 183
   .project-wizard__head,
   .project-wizard__body,
   .project-wizard__footer { padding-inline: 16px; }
+  .project-categories-modal__body { padding: 16px; gap: 12px; }
   .project-wizard__footer .directory-btn { flex: 1 1 140px; }
 }
 
@@ -1924,18 +1944,51 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(47, 112, 183
   display: flex;
   width: min(680px, 100%);
   max-height: min(90vh, 820px);
+  max-height: min(90dvh, 820px);
   flex-direction: column;
   padding: 0;
   overflow: hidden;
 }
 .project-categories-modal__body {
-  display: grid;
+  display: flex;
   flex: 1 1 auto;
   min-height: 0;
-  align-content: start;
+  flex-direction: column;
   gap: 14px;
   padding: 20px 24px;
+  overflow: hidden;
+}
+.project-categories-modal__body > .directory-tabs,
+.project-categories-modal__body > .directory-add,
+.project-categories-modal__body > .directory-toast,
+.project-categories-modal__body > .project-cat-delete-confirm {
+  flex: none;
+}
+.project-categories-modal .category-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-top: 0;
   overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: #9cb4cc #eef4fa;
+}
+.project-categories-modal .category-list::-webkit-scrollbar {
+  width: 8px;
+}
+.project-categories-modal .category-list::-webkit-scrollbar-track {
+  border-radius: 999px;
+  background: #eef4fa;
+}
+.project-categories-modal .category-list::-webkit-scrollbar-thumb {
+  border: 2px solid #eef4fa;
+  border-radius: 999px;
+  background: #9cb4cc;
+}
+.project-categories-modal .category-list::-webkit-scrollbar-thumb:hover {
+  background: #5c82ab;
 }
 .project-categories-empty {
   padding: 26px 18px;
