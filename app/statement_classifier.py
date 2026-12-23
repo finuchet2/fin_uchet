@@ -745,6 +745,8 @@ def _giga_token(auth_key, scope, ctx):
     return _GIGA_CACHE['token']
 
 _orig_classify = classify_with_llm
+import logging
+_giga_logger = logging.getLogger(__name__)
 
 def classify_with_llm(record, user_context=None):
     giga_key = (os.getenv('GIGACHAT_AUTH_KEY') or '').strip()
@@ -757,14 +759,27 @@ def classify_with_llm(record, user_context=None):
         context = user_context or {'projects': [], 'categories': []}
         payload = {'transaction': {'description': record.get('description'), 'counterparty': record.get('counterparty'), 'amount': record.get('amount'), 'direction': record.get('direction')}, 'available_projects': context.get('projects', []), 'available_categories': context.get('categories', []), 'allowed_operation_types': OPERATION_TYPES}
         sys_msg = 'Ты финансовый классификатор. Выбирай project_id и category_id ТОЛЬКО из available_projects и available_categories по числовому id (или null, если не подходит). Если операция относится к бизнесу или проекту пользователя, ставь business_status=business; если личная трата - personal; если неясно - undefined. Верни ТОЛЬКО JSON-объект с ключами operation_type, category_id, project_id, business_status, confidence, reason.'
-        body = {'model': (os.getenv('LLM_MODEL') or 'GigaChat').strip(), 'temperature': 0.1, 'messages': [{'role': 'system', 'content': sys_msg}, {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False)}]}
+        body = {'model': (os.getenv('LLM_MODEL') or 'GigaChat').strip(), 'temperature': 0.1, 'messages': [{'role': 'system', 'content': sys_msg}, {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False, default=str)}]}
         req = url_request.Request(chat_url, data=json.dumps(body).encode('utf-8'), headers={'Content-Type': 'application/json', 'Accept': 'application/json', 'Authorization': 'Bearer ' + token}, method='POST')
         raw = json.loads(url_request.urlopen(req, timeout=20, context=ctx).read().decode('utf-8'))
-        parsed = _extract_json_object(raw['choices'].pop(0)['message']['content'])
+        content = raw['choices'][0]['message']['content']
+        parsed = _extract_json_object(content)
         if not parsed:
+            _giga_logger.warning('GigaChat unparseable response: %r', content)
             return None
         op = parsed.get('operation_type') if parsed.get('operation_type') in OPERATION_TYPES else None
         biz = parsed.get('business_status') if parsed.get('business_status') in {'business', 'personal', 'undefined'} else 'undefined'
-        return {'operation_type': op, 'category_ref': parsed.get('category_id'), 'project_ref': parsed.get('project_id'), 'business_status': biz, 'confidence': float(parsed.get('confidence', 0.85)), 'reason': str(parsed.get('reason') or 'Классифицировано GigaChat').strip()}
+        cat_ref = parsed.get('category_id')
+        if cat_ref is None:
+            cat_ref = parsed.get('category_name') or parsed.get('category')
+        proj_ref = parsed.get('project_id')
+        if proj_ref is None:
+            proj_ref = parsed.get('project_name') or parsed.get('project')
+        try:
+            conf = float(parsed.get('confidence')) if parsed.get('confidence') is not None else 0.85
+        except (TypeError, ValueError):
+            conf = 0.85
+        return {'operation_type': op, 'category_ref': cat_ref, 'project_ref': proj_ref, 'business_status': biz, 'confidence': conf, 'reason': str(parsed.get('reason') or 'Классифицировано GigaChat').strip()}
     except Exception:
+        _giga_logger.exception('GigaChat classify_with_llm failed')
         return None
