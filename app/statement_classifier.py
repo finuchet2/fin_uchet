@@ -236,9 +236,12 @@ def resolve_category_id(
     if not create_if_missing:
         return None
 
+    if len(clean_name) < 2:
+        return None
+
     new_category = Category(
         user_id=user_id,
-        name=clean_name,
+        name=clean_name[:48],
         type=cat_type or CategoryType.EXPENSE,
         is_system=False,
         is_active=True,

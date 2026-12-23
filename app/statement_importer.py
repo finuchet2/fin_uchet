@@ -1,3 +1,4 @@
+import csv
 from datetime import date, datetime
 from io import BytesIO, StringIO
 import re
@@ -188,7 +189,10 @@ def _find_csv_header_line(text: str, max_scan_lines: int = 30) -> tuple[int, str
     for line_idx in range(limit):
         line = lines[line_idx]
         for sep in (";", ",", "\t"):
-            parts = [part.strip().strip('"').strip() for part in line.split(sep)]
+            try:
+                parts = [part.strip().strip('"').strip() for part in next(csv.reader([line], delimiter=sep))]
+            except (csv.Error, StopIteration):
+                parts = [part.strip().strip('"').strip() for part in line.split(sep)]
             if len(parts) < 2:
                 continue
             headers = _dedupe_headers(parts)
@@ -210,13 +214,13 @@ def load_dataframe(file_bytes: bytes, file_format: str, default_account_id: str 
                 break
             except UnicodeDecodeError:
                 continue
-            except pd.errors.ParserError:
+            except (pd.errors.ParserError, pd.errors.EmptyDataError, csv.Error, ValueError):
                 df = None
                 break
         if df is None:
             try:
                 df = pd.read_csv(StringIO(text), sep=None, engine="python")
-            except pd.errors.ParserError:
+            except (pd.errors.ParserError, pd.errors.EmptyDataError, csv.Error, ValueError):
                 df = None
 
         if df is not None and _has_core_columns(map_columns(df)):

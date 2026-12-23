@@ -295,6 +295,24 @@ class StatementImportHardeningTestCase(unittest.TestCase):
         self.assertEqual(res["confirmed_ids"], [str(tx.id)])
         self.assertEqual(self.db.query(Transaction).filter_by(user_id=self.user.id).count(), 0)
 
+    def test_7_confirm_non_reportable_types_skip_ledger(self):
+        for op_type in ("cash_withdrawal", "individual_transfer"):
+            with self.subTest(op_type=op_type):
+                batch, tx = self._create_batch_and_tx(
+                    operation_type=op_type,
+                    business_status="business",
+                )
+                res = confirm_import_batch(
+                    batch_id=batch.id,
+                    payload=ConfirmBatchRequest(confirmed_ids=[tx.id]),
+                    db=self.db,
+                    user=self.user,
+                )
+                self.assertEqual(res["confirmed_non_reportable"], 1)
+                self.assertEqual(res["imported_to_ledger"], 0)
+                self.assertEqual(res["confirmed_ids"], [str(tx.id)])
+                self.assertEqual(self.db.query(Transaction).filter_by(user_id=self.user.id).count(), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

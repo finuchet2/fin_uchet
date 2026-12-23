@@ -73,7 +73,8 @@ async def upload_statement(file: UploadFile = File(...), account_id: str | None 
         preview = get_batch_preview(batch.id, db, user)
         code_map = {"income": "BUSINESS_INCOME", "expense": "BUSINESS_EXPENSE", "transfer": "INTERNAL_TRANSFER",
                     "supplier_refund": "SUPPLIER_REFUND", "customer_refund": "CUSTOMER_REFUND", "bank_fee": "BANK_FEE",
-                    "tax_payment": "TAX_PAYMENT", "cash_withdrawal": "CASH_WITHDRAWAL", "loan_received": "LOAN_RECEIPT",
+                    "tax_payment": "TAX_PAYMENT", "cash_withdrawal": "CASH_WITHDRAWAL",
+                    "individual_transfer": "INDIVIDUAL_TRANSFER", "loan_received": "LOAN_RECEIPT",
                     "loan_repayment": "LOAN_REPAYMENT"}
         transactions = []
         for tx in preview["transactions"]:
@@ -166,7 +167,8 @@ def update_imported_transaction(transaction_id: int, payload: TransactionUpdateR
         code_to_type = {"BUSINESS_INCOME":"income", "BUSINESS_EXPENSE":"expense", "PERSONAL_EXPENSE":"expense",
             "INTERNAL_TRANSFER":"transfer", "SUPPLIER_REFUND":"supplier_refund", "CUSTOMER_REFUND":"customer_refund",
             "BANK_FEE":"bank_fee", "TAX_PAYMENT":"tax_payment", "CASH_WITHDRAWAL":"cash_withdrawal",
-            "LOAN_RECEIPT":"loan_received", "LOAN_REPAYMENT":"loan_repayment", "UNDEFINED":"undefined"}
+            "INDIVIDUAL_TRANSFER":"individual_transfer", "LOAN_RECEIPT":"loan_received",
+            "LOAN_REPAYMENT":"loan_repayment", "UNDEFINED":"undefined"}
         normalized_type = code_to_type.get(payload.operation_type, payload.operation_type.lower())
         tx.operation_type = normalized_type; sug.operation_type = normalized_type
     if payload.category_id is not None: sug.category_id = _clean_placeholder(str(payload.category_id), PLACEHOLDER_CATEGORIES)
@@ -226,8 +228,9 @@ def confirm_import_batch(batch_id: int, payload: ConfirmBatchRequest | None = No
         op = {"business_income":"income", "business_expense":"expense", "personal_expense":"expense",
               "internal_transfer":"transfer", "supplier_refund":"supplier_refund", "customer_refund":"customer_refund",
               "bank_fee":"bank_fee", "tax_payment":"tax_payment", "cash_withdrawal":"cash_withdrawal",
-              "loan_receipt":"loan_received", "loan_repayment":"loan_repayment"}.get(op, op)
-        if op == "transfer" or (sug is not None and sug.business_status == "personal"):
+              "individual_transfer":"individual_transfer", "loan_receipt":"loan_received",
+              "loan_repayment":"loan_repayment"}.get(op, op)
+        if op in {"transfer", "cash_withdrawal", "individual_transfer", "loan_received", "loan_repayment"} or (sug is not None and sug.business_status == "personal"):
             tx.status = "confirmed"
             tx.confirmed_at = datetime.datetime.now(datetime.timezone.utc)
             if sug is not None:
@@ -336,7 +339,8 @@ def bulk_update_batch_transactions(batch_id: int, payload: BulkUpdateRequest,
             code_to_type = {"BUSINESS_INCOME":"income", "BUSINESS_EXPENSE":"expense", "PERSONAL_EXPENSE":"expense",
                 "INTERNAL_TRANSFER":"transfer", "SUPPLIER_REFUND":"supplier_refund", "CUSTOMER_REFUND":"customer_refund",
                 "BANK_FEE":"bank_fee", "TAX_PAYMENT":"tax_payment", "CASH_WITHDRAWAL":"cash_withdrawal",
-                "LOAN_RECEIPT":"loan_received", "LOAN_REPAYMENT":"loan_repayment", "UNDEFINED":"undefined"}
+                "INDIVIDUAL_TRANSFER":"individual_transfer", "LOAN_RECEIPT":"loan_received",
+                "LOAN_REPAYMENT":"loan_repayment", "UNDEFINED":"undefined"}
             sug.operation_type = code_to_type.get(patch.operation_type, patch.operation_type.lower())
             tx.operation_type = sug.operation_type
         if patch.category_name is not None: sug.category_id = _clean_placeholder(patch.category_name, PLACEHOLDER_CATEGORIES)
