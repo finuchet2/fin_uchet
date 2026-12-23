@@ -487,5 +487,92 @@ class TemplatesAndAccountingTestCase(unittest.TestCase):
         self.assertEqual(res["date_period"], datetime.date(2026, 11, 30))
 
 
+    def test_8_update_transaction_with_deactivated_category(self):
+        from fastapi import HTTPException
+
+        proj = create_project(ProjectIn(name='Кофейня тест', template_code='pvz'), db=self.db, user=self.user)
+        cat_a = self.db.query(Category).filter_by(system_code='sys_exp_utilities').first()
+        cat_b = self.db.query(Category).filter_by(system_code='sys_exp_premises_rent').first()
+
+        tx = create_transaction(
+            TransactionIn(
+                project_id=proj['id'],
+                category_id=cat_a.id,
+                type=TransactionType.EXPENSE,
+                amount=Decimal('10000.00'),
+                date_fact=datetime.date(2026, 11, 14),
+                date_period=datetime.date(2026, 11, 14),
+                comment='До деактивации',
+            ),
+            db=self.db,
+            user=self.user,
+        )
+
+        update_project_category(
+            project_id=proj['id'],
+            category_id=cat_a.id,
+            payload=CategoryUpdate(is_active=False),
+            db=self.db,
+            user=self.user,
+        )
+        update_project_category(
+            project_id=proj['id'],
+            category_id=cat_b.id,
+            payload=CategoryUpdate(is_active=False),
+            db=self.db,
+            user=self.user,
+        )
+
+        updated = update_transaction(
+            transaction_id=tx['id'],
+            payload=TransactionIn(
+                project_id=proj['id'],
+                category_id=cat_a.id,
+                type=TransactionType.EXPENSE,
+                amount=Decimal('12000.00'),
+                date_fact=datetime.date(2026, 11, 5),
+                date_period=datetime.date(2026, 10, 31),
+                comment='Обновлены даты',
+            ),
+            db=self.db,
+            user=self.user,
+        )
+        self.assertEqual(updated['date_fact'], '2026-11-05')
+        self.assertEqual(updated['date_period'], '2026-10-31')
+        self.assertEqual(Decimal(str(updated['amount'])), Decimal('12000.00'))
+        self.assertEqual(updated['comment'], 'Обновлены даты')
+
+        with self.assertRaises(HTTPException) as ctx:
+            update_transaction(
+                transaction_id=tx['id'],
+                payload=TransactionIn(
+                    project_id=proj['id'],
+                    category_id=cat_b.id,
+                    type=TransactionType.EXPENSE,
+                    amount=Decimal('12000.00'),
+                    date_fact=datetime.date(2026, 11, 5),
+                    date_period=datetime.date(2026, 10, 31),
+                ),
+                db=self.db,
+                user=self.user,
+            )
+        self.assertEqual(ctx.exception.status_code, 422)
+
+        with self.assertRaises(HTTPException) as create_ctx:
+            create_transaction(
+                TransactionIn(
+                    project_id=proj['id'],
+                    category_id=cat_a.id,
+                    type=TransactionType.EXPENSE,
+                    amount=Decimal('5000.00'),
+                    date_fact=datetime.date(2026, 11, 6),
+                    date_period=datetime.date(2026, 11, 6),
+                ),
+                db=self.db,
+                user=self.user,
+            )
+        self.assertEqual(create_ctx.exception.status_code, 422)
+
+
 if __name__ == "__main__":
     unittest.main()

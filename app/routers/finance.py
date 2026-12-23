@@ -772,11 +772,16 @@ def update_transaction(transaction_id: int, payload: TransactionIn, db: Session 
         )
         .first()
     )
+    binding_changed = (
+        payload.category_id != item.category_id
+        or payload.project_id != item.project_id
+        or payload.type != item.type
+    )
     if (
         not project
         or not category
         or not _is_category_accessible_for_project(db, user, payload.project_id, category)
-        or not effective_category_active(db, category, user, project_id=payload.project_id)
+        or (binding_changed and not effective_category_active(db, category, user, project_id=payload.project_id))
     ):
         raise HTTPException(422, "Проверьте проект и активную категорию операции")
     for key, value in payload.model_dump().items():
