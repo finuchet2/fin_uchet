@@ -14,6 +14,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import FinancialDashboard from "./FinancialDashboard";
+import LandingPage from "./LandingPage";
 import BankStatementUpload from "./BankStatementUpload";
 import ApplyTemplateModal from "./ApplyTemplateModal";
 import ContextTooltip, { ACCOUNTING_TOOLTIPS } from "./ContextTooltip";
@@ -121,35 +122,6 @@ function Logo({ compact = false, onClick }: { compact?: boolean; onClick?: () =>
   );
 }
 
-function Icon({ name }: { name: "spark" | "control" | "time" | "arrow" }) {
-  const paths = {
-    spark: (
-      <>
-        <path d="M12 3v3M12 18v3M3 12h3M18 12h3" />
-        <path d="M7 17c1.2-5.2 4.2-8.2 10-10-1.3 5.3-4.3 8.3-10 10Z" />
-      </>
-    ),
-    control: (
-      <>
-        <circle cx="12" cy="12" r="8" />
-        <path d="M12 8v4l2.8 2M7 5l1.2 1.5M17 5l-1.2 1.5" />
-      </>
-    ),
-    time: (
-      <>
-        <path d="M5 18.5V12a7 7 0 0 1 14 0v6.5" />
-        <path d="M8 18.5h8M9 12l2 2 4-4" />
-      </>
-    ),
-    arrow: <path d="M5 12h14M14 7l5 5-5 5" />,
-  };
-  return (
-    <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-      {paths[name]}
-    </svg>
-  );
-}
-
 interface FieldProps {
   label: string;
   placeholder: string;
@@ -244,109 +216,6 @@ function PrimaryButton({
       {loading && <span className="spinner" aria-hidden="true" />}
       {children}
     </button>
-  );
-}
-
-function Home({ navigate }: { navigate: (screen: Screen) => void }) {
-  return (
-    <main className="home">
-      <div className="home__glow home__glow--one" />
-      <div className="home__glow home__glow--two" />
-      <header className="nav shell">
-        <div onClick={() => navigate("home")}>
-          <Logo />
-        </div>
-        <nav className="nav__actions" aria-label="Навигация">
-          <button className="button button--ghost" onClick={() => navigate("login")}>
-            Войти
-          </button>
-          <button className="button button--primary" onClick={() => navigate("register")}>
-            Зарегистрироваться
-          </button>
-        </nav>
-      </header>
-
-      <section className="hero shell">
-        <div className="hero__copy">
-          <p className="eyebrow">Финансовый учёт без лишней рутины</p>
-          <h1>
-            Не создавайте себе <span>вторую работу</span>
-          </h1>
-          <p className="hero__text">
-            Bifintra помогает держать финансы бизнеса под контролем, чтобы вы меньше
-            времени тратили на учёт и больше — на развитие своего дела.
-          </p>
-          <button className="button button--primary button--large" onClick={() => navigate("register")}>
-            Зарегистрироваться
-            <Icon name="arrow" />
-          </button>
-        </div>
-        <div className="brand-art" aria-label="Абстрактная графика Bifintra">
-          <div className="brand-art__orb" />
-          <svg viewBox="0 0 620 500" aria-hidden="true">
-            <defs>
-              <linearGradient id="flow" x1="0" y1="1" x2="1" y2="0">
-                <stop offset="0" stopColor="#8ebce9" />
-                <stop offset="1" stopColor="#2f70b7" />
-              </linearGradient>
-            </defs>
-            <path className="brand-art__line brand-art__line--soft" d="M46 376C176 380 201 196 322 196c77 0 92 86 182 52" />
-            <path className="brand-art__line" d="M34 414c153-7 182-232 327-232 94 0 116 87 198 32" />
-            <path className="brand-art__arrow" d="m500 150 60 64-82 29" />
-            <circle cx="123" cy="358" r="16" />
-            <circle cx="361" cy="182" r="11" />
-          </svg>
-          <div className="brand-art__monogram">B</div>
-        </div>
-      </section>
-
-      <section className="benefits shell" aria-labelledby="benefits-title">
-        <div className="section-heading">
-          <p className="eyebrow">Простота в основе</p>
-          <h2 id="benefits-title">Финансы без второй смены</h2>
-        </div>
-        <div className="benefits__grid">
-          <article className="benefit">
-            <div className="benefit__icon"><Icon name="spark" /></div>
-            <h3>Меньше рутины</h3>
-            <p>Тратьте меньше времени на повседневный финансовый учёт.</p>
-          </article>
-          <article className="benefit">
-            <div className="benefit__icon"><Icon name="control" /></div>
-            <h3>Финансы под контролем</h3>
-            <p>Сохраняйте ясное представление о доходах и расходах бизнеса.</p>
-          </article>
-          <article className="benefit">
-            <div className="benefit__icon"><Icon name="time" /></div>
-            <h3>Больше времени на своё дело</h3>
-            <p>Сосредоточьтесь на развитии бизнеса, а не на бесконечных таблицах.</p>
-          </article>
-        </div>
-      </section>
-
-      <section className="cta shell">
-        <div>
-          <p className="eyebrow eyebrow--light">Начните сегодня</p>
-          <h2>Пора освободить время для главного</h2>
-          <p>Начните вести финансовый учёт с Bifintra — проще, понятнее и без лишней рутины.</p>
-        </div>
-        <button className="button button--white button--large" onClick={() => navigate("register")}>
-          Зарегистрироваться
-          <Icon name="arrow" />
-        </button>
-      </section>
-
-      <footer className="footer shell">
-        <div>
-          <div onClick={() => navigate("home")}><Logo /></div>
-          <p>Финансовый учёт без лишней рутины</p>
-        </div>
-        <nav>
-          <button onClick={() => navigate("login")}>Войти</button>
-          <button onClick={() => navigate("register")}>Зарегистрироваться</button>
-        </nav>
-      </footer>
-    </main>
   );
 }
 
@@ -3482,7 +3351,9 @@ export default function App() {
       {screen === "recover" && <Recovery navigate={navigate} />}
       {screen === "new-password" && <NewPassword navigate={navigate} />}
       {screen === "app" && (isAuthenticated ? <AppDestination navigate={navigate} /> : <Login navigate={navigate} />)}
-      {screen === "home" && <Home navigate={navigate} />}
+      {screen === "home" && (
+        <LandingPage onNavigate={navigate} logo={<Logo onClick={() => navigate("home")} />} />
+      )}
     </AppUserContext.Provider>
   );
 }
